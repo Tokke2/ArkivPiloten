@@ -256,6 +256,9 @@ def test_learned_manual_subfolder_indexed_cache_and_invalidation(tmp_path, monke
 
 
 def test_theme_micro_icon_cache_and_system_icon_close(monkeypatch):
+    import sys
+    import PIL
+
     closed = []
 
     class FakeImage:
@@ -267,7 +270,8 @@ def test_theme_micro_icon_cache_and_system_icon_close(monkeypatch):
         def PhotoImage(image, master=None):
             return ("photo", id(image))
 
-    monkeypatch.setitem(__import__("sys").modules, "PIL.ImageTk", FakeImageTk)
+    monkeypatch.setitem(sys.modules, "PIL.ImageTk", FakeImageTk)
+    monkeypatch.setattr(PIL, "ImageTk", FakeImageTk, raising=False)
     monkeypatch.setattr(T, "micro_icon_image", lambda *a, **kw: FakeImage())
     theme = object.__new__(T.Theme)
     theme.root = object()
@@ -280,6 +284,7 @@ def test_theme_micro_icon_cache_and_system_icon_close(monkeypatch):
     p1 = T.Theme.micro_icon_photo(theme, "search", size=16)
     p2 = T.Theme.micro_icon_photo(theme, "search", size=16)
     assert p1 is p2
+    assert p1 is not None
     assert len(closed) == 1
 
     monkeypatch.setattr(S, "make_icon_image", lambda *a, **kw: FakeImage())
