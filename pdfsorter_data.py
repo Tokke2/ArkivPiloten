@@ -1247,7 +1247,9 @@ _HIST_JOURNAL_MAX = 25
 _journal_pending: List[Dict[str, Any]] = []   # rader som inte nådde disken
 _journal_fh = None                            # buffrad handle (snabbhet)
 _journal_lines = 0
-_HIST_MEM: Dict[str, Any] = {"sig": None, "events": None}  # mtime-cache
+_HIST_MEM: Dict[str, Any] = {
+    "sig": None, "events": None, "manual_counts": None,
+}  # mtime-cache
 
 
 _JOURNAL_FLYTTAD = False
@@ -1314,7 +1316,7 @@ def _hist_sig():
             return (st.st_mtime_ns, st.st_size)
         except OSError:
             return None
-    return (sig(history_path()), sig(_journal_path()))
+    return (sig(history_path()), sig(_journal_path()), len(_journal_pending))
 
 
 def _read_journal() -> List[Dict[str, Any]]:
@@ -1357,6 +1359,7 @@ def _compact_history() -> None:
         "events": events[-MAX_HISTORY:],
     })
     _HIST_MEM["sig"] = None   # cache ogiltig efter omskrivning
+    _HIST_MEM["manual_counts"] = None
 
 
 def append_history(entry: Dict[str, Any]) -> None:
@@ -1366,6 +1369,7 @@ def append_history(entry: Dict[str, Any]) -> None:
             _journal_write(_json_dumps_line(entry))
         except OSError:
             _journal_pending.append(entry)   # minnet räddar raden
+        _HIST_MEM["manual_counts"] = None
         if _journal_lines + len(_journal_pending) >= _HIST_JOURNAL_MAX:
             _compact_history()
 
@@ -1391,7 +1395,41 @@ def load_history() -> List[Dict[str, Any]]:
         events = events[-MAX_HISTORY:]
         _HIST_MEM["sig"] = sig
         _HIST_MEM["events"] = events
+        _HIST_MEM["manual_counts"] = None
         return list(events)
+
+
+def history_signature():
+    """Returnera aktuell historiksignatur för snabb invalidation av vyer."""
+    with _io_lock():
+        _journal_flush()
+        return _hist_sig()
+
+
+def manual_confirmation_count(category: str) -> int:
+    """Snabb, cachelagrad räkning av unika manuellt bekräftade källfiler."""
+    category_key = str(category).strip().casefold()
+    if not category_key:
+        return 0
+    with _io_lock():
+        _journal_flush()
+        sig = _hist_sig()
+        if sig != _HIST_MEM["sig"] or _HIST_MEM["events"] is None:
+            load_history()
+        counts = _HIST_MEM.get("manual_counts")
+        if counts is None:
+            by_cat: Dict[str, set] = {}
+            for event in _HIST_MEM["events"] or ():
+                if event.get("decided_by") != "user":
+                    continue
+                cat = str(event.get("category", "")).strip().casefold()
+                source = str(event.get("source", "")).strip()
+                if cat and source:
+                    by_cat.setdefault(cat, set()).add(
+                        os.path.normcase(os.path.normpath(source)).casefold())
+            counts = {cat: len(sources) for cat, sources in by_cat.items()}
+            _HIST_MEM["manual_counts"] = counts
+        return counts.get(category_key, 0)
 
 
 def compact_history_if_large(limit: int = 200) -> bool:
@@ -1427,6 +1465,7 @@ def replace_history(events: List[Dict[str, Any]]) -> None:
             "events": events[-MAX_HISTORY:],
         })
         _HIST_MEM["sig"] = None
+        _HIST_MEM["manual_counts"] = None
 
 
 

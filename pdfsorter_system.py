@@ -509,19 +509,25 @@ def icon_photoimage(size: int = 64, active: bool = False):
     if img is None:
         return None
     try:
-        from PIL import ImageTk
-        return ImageTk.PhotoImage(img)
-    except Exception:
-        pass
-    # Fallback utan ImageTk: skicka PNG-data via base64
-    try:
-        import base64
-        import tkinter as tk
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        return tk.PhotoImage(data=base64.b64encode(buf.getvalue()).decode("ascii"))
-    except Exception:
-        return None
+        try:
+            from PIL import ImageTk
+            return ImageTk.PhotoImage(img)
+        except Exception:
+            pass
+        # Fallback utan ImageTk: skicka PNG-data via base64
+        try:
+            import base64
+            import tkinter as tk
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            return tk.PhotoImage(data=base64.b64encode(buf.getvalue()).decode("ascii"))
+        except Exception:
+            return None
+    finally:
+        try:
+            img.close()
+        except Exception:
+            pass
 
 
 def write_icon_file(path: Path, size: int = 256,

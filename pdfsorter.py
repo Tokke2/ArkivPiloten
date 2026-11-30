@@ -70,6 +70,8 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+from contextlib import contextmanager, nullcontext
+import gc
 import math
 import fnmatch
 import json
@@ -248,6 +250,26 @@ except ImportError:
         except (AttributeError, TypeError, ValueError, OverflowError):
             return 1.0
 
+try:
+    from pdfsorter_read import _pixmap_to_pil
+except ImportError:
+    def _pixmap_to_pil(pix: Any) -> Any:
+        from PIL import Image
+        samples = getattr(pix, "samples", None)
+        if samples is not None and getattr(pix, "n", 0) == 3:
+            with warnings.catch_warnings():
+                bomb_w = getattr(Image, "DecompressionBombWarning", None)
+                if bomb_w is not None:
+                    warnings.simplefilter("ignore", bomb_w)
+                return Image.frombytes("RGB", (pix.width, pix.height), samples)
+        with warnings.catch_warnings():
+            bomb_w = getattr(Image, "DecompressionBombWarning", None)
+            if bomb_w is not None:
+                warnings.simplefilter("ignore", bomb_w)
+            import io as _io
+            with Image.open(_io.BytesIO(pix.tobytes("png"))) as opened:
+                return opened.convert("RGB")
+
 
 # ==========================================================================
 # DEL 2 - LAGRING OCH FILFLYTT
@@ -301,6 +323,15 @@ try:
         report_path,
     )
     DATA_MODULE = True
+    _DATA_LOAD_HISTORY = load_history
+    try:
+        from pdfsorter_data import (
+            history_signature as _data_history_signature,
+            manual_confirmation_count as _data_manual_confirmation_count,
+        )
+    except ImportError:
+        _data_history_signature = None          # type: ignore[assignment]
+        _data_manual_confirmation_count = None  # type: ignore[assignment]
 except ImportError as _data_err:
     DATA_MODULE = False
     sys.stderr.write(
@@ -728,8 +759,10 @@ def _kw_pattern(kw: Dict[str, Any]) -> re.Pattern:
     return re.compile(text)
 
 
-_PATTERN_CACHE: Dict[Tuple[str, bool, bool], re.Pattern] = {}
-_EXACT_PATTERN_CACHE: Dict[str, re.Pattern] = {}
+_PATTERN_LOCK = threading.RLock()
+_PATTERN_CACHE: "OrderedDict[Tuple[str, bool, bool], re.Pattern]" = OrderedDict()
+_EXACT_PATTERN_CACHE: "OrderedDict[str, re.Pattern]" = OrderedDict()
+_PATTERN_CACHE_MAX = 4000
 
 
 def _cached_pattern(kw: Dict[str, Any]) -> re.Pattern:
@@ -744,15 +777,39 @@ def _cached_pattern(kw: Dict[str, Any]) -> re.Pattern:
     helord = bool(kw.get("whole_word", True))
     flex = helord and _is_flexible(text)
     key = (text, helord, flex)
-    pat = _PATTERN_CACHE.get(key)
-    if pat is None:
-        pat = _flexible_id_pattern(text) if flex else _kw_pattern(kw)
-        # Minnestak (ANVÄNDARORDER 2026-08-26): mönstercachen får inte
-        # växa obundet; vid tak töms den och byggs upp igen billigt.
-        if len(_PATTERN_CACHE) > 4000:
-            _PATTERN_CACHE.clear()
+    with _PATTERN_LOCK:
+        pat = _PATTERN_CACHE.get(key)
+        if pat is not None:
+            _PATTERN_CACHE.move_to_end(key)
+            return pat
+    pat = _flexible_id_pattern(text) if flex else _kw_pattern(kw)
+    with _PATTERN_LOCK:
         _PATTERN_CACHE[key] = pat
+        _PATTERN_CACHE.move_to_end(key)
+        while len(_PATTERN_CACHE) > _PATTERN_CACHE_MAX:
+            _PATTERN_CACHE.popitem(last=False)
     return pat
+
+
+def _cached_exact_pattern(word: str) -> re.Pattern:
+    with _PATTERN_LOCK:
+        pattern = _EXACT_PATTERN_CACHE.get(word)
+        if pattern is not None:
+            _EXACT_PATTERN_CACHE.move_to_end(word)
+            return pattern
+    pattern = _kw_pattern({"text": word, "whole_word": True})
+    with _PATTERN_LOCK:
+        _EXACT_PATTERN_CACHE[word] = pattern
+        _EXACT_PATTERN_CACHE.move_to_end(word)
+        while len(_EXACT_PATTERN_CACHE) > _PATTERN_CACHE_MAX:
+            _EXACT_PATTERN_CACHE.popitem(last=False)
+    return pattern
+
+
+def _clear_pattern_caches() -> None:
+    with _PATTERN_LOCK:
+        _PATTERN_CACHE.clear()
+        _EXACT_PATTERN_CACHE.clear()
 
 
 #: Var i dokumentet ett stödord hittades, och hur mycket det väger.
@@ -799,15 +856,17 @@ MIN_ZONE_SCORE = 0.35
 _TOKEN_RE = re.compile(r"[^\W_]+")
 
 
-def _identity_zone(text: str) -> str:
+def _identity_zone(text: str, *,
+                   _norm_lines: Optional[List[str]] = None) -> str:
     """Rader som innehåller org.nr, VAT, bankgiro och liknande.
 
     De hör till avsändaren även när de står längre ned på sidan.
     """
     out = []
-    for line in text.splitlines():
-        low = normalize(line)
-        if _ID_HINT.search(low):
+    iterable = _norm_lines if _norm_lines is not None else (
+        normalize(line) for line in text.splitlines())
+    for low in iterable:
+        if low and _ID_HINT.search(low):
             out.append(low)
     return "\n".join(out)
 
@@ -828,6 +887,21 @@ regarding attached enclosed following below above note
 _HEADER_MAX_LINE = 60
 
 
+def _looks_like_prose_norm(low: str) -> bool:
+    if not low:
+        return False
+    ord_ = low.split()
+    if not ord_:
+        return False
+    if _ID_HINT.search(low):
+        return False
+    if ord_[0] in _PROSE_STARTERS:
+        return True
+    if len(low) > _HEADER_MAX_LINE and len(ord_) >= 8:
+        return True
+    return False
+
+
 def _looks_like_prose(line: str) -> bool:
     """Är raden löpande text snarare än en brevhuvudsrad?
 
@@ -836,22 +910,7 @@ def _looks_like_prose(line: str) -> bool:
     i dokumentets innehåll, och företag som nämns där är omtalade snarare
     än avsändare.
     """
-    low = normalize(line)
-    if not low:
-        return False
-    ord_ = low.split()
-    if not ord_:
-        return False
-    # Identitetsrader (org.nr, telefon, bankgiro) är alltid brevhuvud,
-    # även när de är långa.
-    if _ID_HINT.search(low):
-        return False
-    if ord_[0] in _PROSE_STARTERS:
-        return True
-    # Lång rad med många ord och en avslutande punkt = mening.
-    if len(low) > _HEADER_MAX_LINE and len(ord_) >= 8:
-        return True
-    return False
+    return _looks_like_prose_norm(normalize(line))
 
 
 def _trim_prose(text: str) -> str:
@@ -868,7 +927,9 @@ def _trim_prose(text: str) -> str:
     return normalize(text)
 
 
-def _sender_zone(text: str, max_lines: int = 3) -> str:
+def _sender_zone(text: str, max_lines: int = 3, *,
+                 _lines: Optional[List[str]] = None,
+                 _norm_lines: Optional[List[str]] = None) -> str:
     """De allra första meningsfulla raderna - avsändarens namn.
 
     I nästan all företagspost står avsändaren överst: firmanamnet på rad 1,
@@ -879,13 +940,16 @@ def _sender_zone(text: str, max_lines: int = 3) -> str:
     Bara rader före den första löptextraden räknas, och som mest tre.
     """
     out = []
-    for line in text.splitlines():
-        low = normalize(line)
+    if _norm_lines is not None:
+        iterator = _norm_lines
+    else:
+        iterator = (normalize(line) for line in (_lines if _lines is not None else text.splitlines()))
+    for low in iterator:
         if not low:
             if out:
                 break          # tom rad efter namnet avslutar blocket
             continue
-        if _looks_like_prose(line):
+        if _looks_like_prose_norm(low):
             break
         first = low.split()[0].rstrip(":.")
         if first in _DOC_TYPE_WORDS:
@@ -898,7 +962,9 @@ def _sender_zone(text: str, max_lines: int = 3) -> str:
     return "\n".join(out)
 
 
-def _header_zone(text: str, max_lines: int = 12) -> str:
+def _header_zone(text: str, max_lines: int = 12, *,
+                 _lines: Optional[List[str]] = None,
+                 _norm_lines: Optional[List[str]] = None) -> str:
     """Brevhuvudet - raderna före mottagarblocket.
 
     Utan avgränsningen skulle "Fakturaadress: Pilkington" på rad 9 räknas
@@ -909,7 +975,27 @@ def _header_zone(text: str, max_lines: int = 12) -> str:
     är viktigt för dokument utan brevhuvud alls - mötesanteckningar som
     nämner ett företag ska inte se ut att komma från det företaget.
     """
-    lines = text.splitlines()
+    if _norm_lines is not None:
+        slice_norm = _norm_lines[:max_lines]
+        stop = len(slice_norm)
+        seen = 0
+        for i, low in enumerate(slice_norm):
+            if not low:
+                continue
+            if any(low.startswith(m) or f" {m}" in low for m in _RECIPIENT_MARKERS):
+                stop = i
+                break
+            first = low.split()[0].rstrip(":.")
+            if i > 0 and first in _DOC_TYPE_WORDS:
+                stop = i
+                break
+            if seen > 0 and _looks_like_prose_norm(low):
+                stop = i
+                break
+            seen += 1
+        return " ".join(p for p in slice_norm[:stop] if p)
+
+    lines = _lines if _lines is not None else text.splitlines()
     stop = min(len(lines), max_lines)
     seen = 0
     for i, line in enumerate(lines[:max_lines]):
@@ -929,7 +1015,7 @@ def _header_zone(text: str, max_lines: int = 12) -> str:
             break
         # Löptexten har börjat - då är brevhuvudet slut. Rad 1 undantas:
         # den är avsändaren även om den råkar vara lång.
-        if seen > 0 and _looks_like_prose(line):
+        if seen > 0 and _looks_like_prose_norm(low):
             stop = i
             break
         seen += 1
@@ -967,17 +1053,22 @@ class TextZones:
     @classmethod
     def build(cls, text: str, filename: str = "",
               page_header: str = "", page_footer: str = "") -> "TextZones":
-        recipient = _recipient_zone(text)
-        identity = _identity_zone(text)
+        lines = (text or "").splitlines()
+        norm_lines = [normalize(ln) for ln in lines]
+        try:
+            recipient = _recipient_zone(text, _lines=lines, _norm_lines=norm_lines)
+        except TypeError:
+            recipient = _recipient_zone(text)
+        identity = _identity_zone(text, _norm_lines=norm_lines)
         # Rader som hör till mottagaren ska inte räknas som avsändarens
         # identitet, även om de innehåller ett org.nr.
-        if recipient:
+        if recipient and identity:
             identity = "\n".join(
                 ln for ln in identity.splitlines() if ln not in recipient)
-        full = normalize(text)
+        full = " ".join(p for p in norm_lines if p)
         namn = normalize(re.sub(r"[_\-.]+", " ", filename))
-        sender = _sender_zone(text)
-        header = _header_zone(text)
+        sender = _sender_zone(text, _lines=lines, _norm_lines=norm_lines)
+        header = _header_zone(text, _lines=lines, _norm_lines=norm_lines)
         pagehead = _trim_prose(page_header)
         pagefoot = normalize(page_footer)
 
@@ -1093,27 +1184,66 @@ class TextZones:
 #: Zoncache: samma dokument beslutas ibland flera gånger (kö + omskanning
 #: + omskanning efter inlärning). Att bygga om zonerna (normalisering,
 #: zonregex) är det dyraste steget i matchningen - cacha per innehåll.
+_ZONES_LOCK = threading.RLock()
 _ZONES_CACHE: "OrderedDict[bytes, TextZones]" = OrderedDict()
 _ZONES_CACHE_LIMIT = 200
+_ZONES_CACHE_BYTES = 0
+_ZONES_CACHE_MAX_BYTES = 12 * 1024 * 1024
+
+
+def _zones_bytes(z: TextZones) -> int:
+    return (len(z.full) + len(z.full_d) + len(z.filename) + len(z.filename_d)
+            + len(z.sender) + len(z.sender_d) + len(z.header) + len(z.header_d)
+            + len(z.identity) + len(z.identity_d) + len(z.recipient) + len(z.recipient_d)
+            + len(z.pagehead) + len(z.pagehead_d) + len(z.pagefoot) + len(z.pagefoot_d)
+            + len(z.tokens) * 32)
+
+
+def _trim_zones_cache_locked(limit: Optional[int] = None,
+                             max_bytes: Optional[int] = None) -> None:
+    global _ZONES_CACHE_BYTES
+    lim = _ZONES_CACHE_LIMIT if limit is None else limit
+    mb = _ZONES_CACHE_MAX_BYTES if max_bytes is None else max_bytes
+    while len(_ZONES_CACHE) > lim or _ZONES_CACHE_BYTES > mb:
+        if not _ZONES_CACHE:
+            _ZONES_CACHE_BYTES = 0
+            break
+        _, popped = _ZONES_CACHE.popitem(last=False)
+        _ZONES_CACHE_BYTES = max(0, _ZONES_CACHE_BYTES - _zones_bytes(popped))
+
+
+def _clear_zones_cache() -> None:
+    global _ZONES_CACHE_BYTES
+    with _ZONES_LOCK:
+        _ZONES_CACHE.clear()
+        _ZONES_CACHE_BYTES = 0
 
 
 def _zones_for(text: str, filename: str, page_header: str,
                page_footer: str) -> TextZones:
+    global _ZONES_CACHE_BYTES
     import hashlib
     h = hashlib.blake2b(digest_size=16)
     for part in (text, filename, page_header, page_footer):
         h.update(part.encode("utf-8", "ignore"))
         h.update(b"\x00")
     key = h.digest()
-    z = _ZONES_CACHE.get(key)
-    if z is None:
-        z = TextZones.build(text, filename, page_header, page_footer)
-        _ZONES_CACHE[key] = z
-        while len(_ZONES_CACHE) > _ZONES_CACHE_LIMIT:
-            _ZONES_CACHE.popitem(last=False)
-    else:
-        _ZONES_CACHE.move_to_end(key)
-    return z
+    with _ZONES_LOCK:
+        z = _ZONES_CACHE.get(key)
+        if z is not None:
+            _ZONES_CACHE.move_to_end(key)
+            return z
+    built = TextZones.build(text, filename, page_header, page_footer)
+    weight = _zones_bytes(built)
+    with _ZONES_LOCK:
+        existing = _ZONES_CACHE.get(key)
+        if existing is not None:
+            _ZONES_CACHE.move_to_end(key)
+            return existing
+        _ZONES_CACHE[key] = built
+        _ZONES_CACHE_BYTES += weight
+        _trim_zones_cache_locked()
+    return built
 
 
 #: Hur mycket varje avvisande sänker ett stödords vikt, och hur snabbt
@@ -1168,6 +1298,8 @@ def score_text(rules: Rules, text: str, filename: str = "",
     """
     zones = _zones_for(text, filename, page_header, page_footer)
     norm_body: Optional[str] = None
+    norm_lines: Optional[List[str]] = None
+    now: Optional[datetime] = None
     out: List[CategoryScore] = []
 
     for cat in rules.categories:
@@ -1185,7 +1317,12 @@ def score_text(rules: Rules, text: str, filename: str = "",
                 continue
             # Negativ inlärning: ett ord som lett fel väger mindre, och
             # efter tillräckligt många avvisanden ingenting alls.
-            vikt = float(kw["weight"]) * _reject_factor(kw)
+            if int(kw.get("rejected", 0) or 0) > 0 and kw.get("rejected_at"):
+                if now is None:
+                    now = datetime.now().astimezone()
+                vikt = float(kw["weight"]) * _reject_factor(kw, now=now)
+            else:
+                vikt = float(kw["weight"]) * _reject_factor(kw)
             if vikt <= 0:
                 continue
             hit, zone, factor = zones.locate(_cached_pattern(kw))
@@ -1229,10 +1366,12 @@ def score_text(rules: Rules, text: str, filename: str = "",
             # stödord på SAMMA rad är starkare bevis än spridda träffar -
             # "Pilkington ... 556033-9086" på en rad är avsändarens egen rad.
             # (Zonerna är normaliserade till en rad, så testet körs mot
-            # råtextens rader.)
+            # råtextens rader - men normalisera bara en gång per dokument.)
             if len(matched) >= 2:
-                for rad in text.splitlines():
-                    lw = normalize(rad)
+                if norm_lines is None:
+                    norm_lines = [normalize(rad) for rad in text.splitlines()
+                                  if rad.strip()]
+                for lw in norm_lines:
                     if sum(1 for w in matched if w in lw) >= 2:
                         total += 0.25
                         break
@@ -2071,19 +2210,18 @@ def exact_support_matches(rules: Rules, extraction: Extraction) -> Dict[str, Lis
             if word:
                 owners.setdefault(word, set()).add(category)
 
-    zones = _zones_for(body, "", "", "")
+    zones = _zones_for(
+        extraction.combined,
+        getattr(extraction, "filename_text", "") or "",
+        getattr(extraction, "page_header", "") or "",
+        getattr(extraction, "page_footer", "") or "",
+    )
 
     def exact_present(kw: Dict[str, Any]) -> bool:
         if not zones.kan_finnas(kw):
             return False
         word = normalize(kw.get("text", ""))
-        pattern = _EXACT_PATTERN_CACHE.get(word)
-        if pattern is None:
-            pattern = _kw_pattern({"text": word, "whole_word": True})
-            if len(_EXACT_PATTERN_CACHE) >= 4000:
-                _EXACT_PATTERN_CACHE.clear()
-            _EXACT_PATTERN_CACHE[word] = pattern
-        return bool(pattern.search(body))
+        return bool(_cached_exact_pattern(word).search(body))
 
     matches: Dict[str, List[str]] = {}
     for cat in rules.categories:
@@ -2124,6 +2262,9 @@ def manual_category_confirmations(category: str,
                                   events: Optional[List[Dict[str, Any]]] = None
                                   ) -> int:
     """Count distinct, completed manual sorts previously confirmed by the user."""
+    if (events is None and DATA_MODULE and load_history is _DATA_LOAD_HISTORY
+            and _data_manual_confirmation_count is not None):
+        return _data_manual_confirmation_count(category)
     history = load_history() if events is None else events
     category_key = str(category).strip().casefold()
     sources = set()
@@ -2227,13 +2368,7 @@ def subfolder_keyword_matches(rules: Rules, category: str,
                 or _reject_factor(kw) <= 0):
             continue
         active_mappings += 1
-        pattern = _EXACT_PATTERN_CACHE.get(word)
-        if pattern is None:
-            pattern = _kw_pattern({"text": word, "whole_word": True})
-            if len(_EXACT_PATTERN_CACHE) >= 4000:
-                _EXACT_PATTERN_CACHE.clear()
-            _EXACT_PATTERN_CACHE[word] = pattern
-        if pattern.search(body):
+        if _cached_exact_pattern(word).search(body):
             matched_folders.add(folder)
     return matched_folders, bool(active_mappings)
 
@@ -2404,19 +2539,42 @@ def match_subfolder_template(rules: Rules, category: str,
 _SUBFOLDER_MODEL_LOCK = threading.RLock()
 _SUBFOLDER_MODEL_CACHE: Dict[str, Tuple[Tuple[Any, ...], LearnedMatcher,
                                        Dict[str, int]]] = {}
+_SUBFOLDER_HISTORY_INDEX: Tuple[Any, Dict[str, Dict[str, Tuple[str, Tuple[str, ...]]]]] = (
+    None, {}
+)
 
 
-def learned_manual_subfolder(category: str, extraction: Extraction,
-                             events: Optional[List[Dict[str, Any]]] = None
-                             ) -> Tuple[str, bool]:
-    """Predict a manually chosen type folder; empty means review if labels exist.
+def _manual_subfolder_events_for(category_key: str,
+                                 events: Optional[List[Dict[str, Any]]]
+                                 ) -> Dict[str, Tuple[str, Tuple[str, ...]]]:
+    global _SUBFOLDER_HISTORY_INDEX
+    if (events is None and load_history is _DATA_LOAD_HISTORY
+            and _data_history_signature is not None):
+        sig = _data_history_signature()
+        with _SUBFOLDER_MODEL_LOCK:
+            cached_sig, cached_by_cat = _SUBFOLDER_HISTORY_INDEX
+            if cached_sig == sig:
+                return cached_by_cat.get(category_key, {})
+        history = load_history()
+        by_cat: Dict[str, Dict[str, Tuple[str, Tuple[str, ...]]]] = {}
+        for event in history:
+            if event.get("decided_by") != "user":
+                continue
+            cat = str(event.get("category", "")).strip().casefold()
+            if not cat:
+                continue
+            choice, error = validate_subfolder_override(
+                str(event.get("subfolder_choice", "") or ""))
+            source = str(event.get("source", "")).strip()
+            features = tuple(_history_features(event))
+            if choice and not error and source and features:
+                source_key = os.path.normcase(os.path.normpath(source)).casefold()
+                by_cat.setdefault(cat, {})[source_key] = (choice, features)
+        with _SUBFOLDER_MODEL_LOCK:
+            _SUBFOLDER_HISTORY_INDEX = (sig, by_cat)
+        return by_cat.get(category_key, {})
 
-    Only distinct, explicitly user-confirmed folder choices are training data.
-    At least two types, five examples per type and a confident margin are
-    required; otherwise the caller must leave the file for review.
-    """
     history = load_history() if events is None else events
-    category_key = str(category).strip().casefold()
     by_source: Dict[str, Tuple[str, Tuple[str, ...]]] = {}
     for event in history:
         if (str(event.get("category", "")).strip().casefold() != category_key
@@ -2430,6 +2588,22 @@ def learned_manual_subfolder(category: str, extraction: Extraction,
             source_key = os.path.normcase(os.path.normpath(source)).casefold()
             # Last confirmed correction for the same source wins.
             by_source[source_key] = (choice, features)
+    return by_source
+
+
+def learned_manual_subfolder(category: str, extraction: Extraction,
+                             events: Optional[List[Dict[str, Any]]] = None
+                             ) -> Tuple[str, bool]:
+    """Predict a manually chosen type folder; empty means review if labels exist.
+
+    Only distinct, explicitly user-confirmed folder choices are training data.
+    At least two types, five examples per type and a confident margin are
+    required; otherwise the caller must leave the file for review.
+    """
+    category_key = str(category).strip().casefold()
+    if not category_key:
+        return "", False
+    by_source = _manual_subfolder_events_for(category_key, events)
     if not by_source:
         return "", False
 
@@ -2992,6 +3166,15 @@ def prune_empty_archive_dirs(
     return removed, errors
 
 
+def _is_pdf_complete_fd(fh, size: int) -> bool:
+    if size < 400:
+        return False
+    if fh.read(5) != b"%PDF-":
+        return False
+    fh.seek(max(0, size - 2048))
+    return b"%%EOF" in fh.read()
+
+
 def pdf_looks_complete(path: Path) -> bool:
     """Sant om filen ser ut som en färdigskriven PDF.
 
@@ -3003,12 +3186,12 @@ def pdf_looks_complete(path: Path) -> bool:
         if size < 400:
             return False
         with open(path, "rb") as fh:
-            if fh.read(5) != b"%PDF-":
-                return False
-            fh.seek(max(0, size - 2048))
-            return b"%%EOF" in fh.read()
+            return _is_pdf_complete_fd(fh, size)
     except (OSError, PermissionError):
         return False
+
+
+_ORIG_PDF_LOOKS_COMPLETE = pdf_looks_complete
 
 
 def is_stable(path: Path, seconds: float = 3.0, require_complete: bool = True) -> bool:
@@ -3021,6 +3204,8 @@ def is_stable(path: Path, seconds: float = 3.0, require_complete: bool = True) -
         if time.time() - st.st_mtime < seconds:
             return False
         with open(path, "rb") as fh:
+            if require_complete and pdf_looks_complete is _ORIG_PDF_LOOKS_COMPLETE:
+                return _is_pdf_complete_fd(fh, st.st_size)
             fh.read(1)
     except (OSError, PermissionError):
         return False
@@ -3065,22 +3250,48 @@ class TextCache:
 
     def configure_limits(self, low_memory: bool = False) -> None:
         """Anpassa minnestak för RAM-cachen och zoncachen efter läget."""
-        global _ZONES_CACHE_LIMIT
+        global _ZONES_CACHE_LIMIT, _ZONES_CACHE_MAX_BYTES
         with self._lock:
             self.MAX_ENTRIES = 200 if low_memory else 800
             self.MAX_BYTES = (8 if low_memory else 24) * 1024 * 1024
             _ZONES_CACHE_LIMIT = 32 if low_memory else 200
+            _ZONES_CACHE_MAX_BYTES = (3 if low_memory else 12) * 1024 * 1024
             self._trim_locked()
-        while len(_ZONES_CACHE) > _ZONES_CACHE_LIMIT:
-            _ZONES_CACHE.popitem(last=False)
+        with _ZONES_LOCK:
+            _trim_zones_cache_locked()
+
+    @staticmethod
+    def _entry_bytes(ext: Extraction) -> int:
+        extra = getattr(ext, "_combined_cache_val", "") or ""
+        combined_extra = len(extra) if extra and extra is not ext.text else 0
+        return (
+            len(ext.text)
+            + combined_extra
+            + sum(len(s) for s in getattr(ext, "page_starts", ()) or ())
+        )
 
     def _trim_locked(self) -> None:
         while (len(self._data) > self.MAX_ENTRIES
                or self._bytes > self.MAX_BYTES):
             old_key, popped = self._data.popitem(last=False)
-            self._bytes -= len(popped.text)
+            self._bytes = max(0, self._bytes - self._entry_bytes(popped))
             if self._by_path.get(old_key[0]) == old_key:
                 self._by_path.pop(old_key[0], None)
+
+    def trim_to(self, max_entries: int, max_bytes: int) -> int:
+        """Trimma RAM-cachen mjukt vid vila utan att ändra konfigurerade tak."""
+        removed = 0
+        with self._lock:
+            while (len(self._data) > max(0, int(max_entries))
+                   or self._bytes > max(0, int(max_bytes))):
+                if not self._data:
+                    break
+                old_key, popped = self._data.popitem(last=False)
+                self._bytes = max(0, self._bytes - self._entry_bytes(popped))
+                if self._by_path.get(old_key[0]) == old_key:
+                    self._by_path.pop(old_key[0], None)
+                removed += 1
+        return removed
 
     @staticmethod
     def _key(path: Path) -> Optional[Tuple[str, int, int]]:
@@ -3112,16 +3323,16 @@ class TextCache:
         with self._lock:
             gammal = self._data.get(key)
             if gammal is not None:
-                self._bytes -= len(gammal.text)
+                self._bytes = max(0, self._bytes - self._entry_bytes(gammal))
             prev_key = self._by_path.get(key[0])
             if prev_key is not None and prev_key != key:
                 old_ext = self._data.pop(prev_key, None)
                 if old_ext is not None:
-                    self._bytes -= len(old_ext.text)
+                    self._bytes = max(0, self._bytes - self._entry_bytes(old_ext))
             self._data[key] = extraction
             self._by_path[key[0]] = key
             self._data.move_to_end(key)
-            self._bytes += len(extraction.text)
+            self._bytes += self._entry_bytes(extraction)
             self._trim_locked()
 
     def forget(self, path: Path) -> None:
@@ -3137,7 +3348,7 @@ class TextCache:
             if key is not None:
                 popped = self._data.pop(key, None)
                 if popped is not None:
-                    self._bytes -= len(popped.text)
+                    self._bytes = max(0, self._bytes - self._entry_bytes(popped))
                 if self._by_path.get(key[0]) == key:
                     self._by_path.pop(key[0], None)
 
@@ -3147,7 +3358,7 @@ class TextCache:
             self._by_path.clear()
             self._bytes = 0
             self.hits = self.misses = 0
-        _ZONES_CACHE.clear()
+        _clear_zones_cache()
 
     def stats(self) -> str:
         with self._lock:
@@ -3159,6 +3370,12 @@ class TextCache:
 
 #: Delas av alla som läser PDF - jobbmotorn, omskanningen och kön.
 TEXT_CACHE = TextCache()
+
+
+try:
+    from pdfsorter_read import EXTRACTION_CACHE_SCHEMA as _EXTRACTION_CACHE_SCHEMA
+except ImportError:
+    _EXTRACTION_CACHE_SCHEMA = None
 
 
 class DiskTextCache:
@@ -3205,12 +3422,8 @@ class DiskTextCache:
                 st_mtime = cache_file.stat().st_mtime
                 with open(cache_file, "r", encoding="utf-8") as fh:
                     data = json.load(fh)
-                try:
-                    from pdfsorter_read import EXTRACTION_CACHE_SCHEMA
-                except ImportError:
-                    EXTRACTION_CACHE_SCHEMA = None
                 if (not isinstance(data, dict) or not data.get("text")
-                        or data.get("extract_schema") != EXTRACTION_CACHE_SCHEMA):
+                        or data.get("extract_schema") != _EXTRACTION_CACHE_SCHEMA):
                     self._discard(cache_file)
                     return None
                 extraction = Extraction.from_cache_dict(path, data)
@@ -3400,9 +3613,32 @@ class SortEngine:
         self._content_fingerprint_path: Optional[Path] = None
         self._persisted_content_fingerprints: Optional[Dict[str, Dict[str, Any]]] = None
         self._content_index_at = 0.0
+        self._content_fingerprints_dirty = False
+        self._batch_depth = 0
+        self._content_pending_writes = 0
+        self._invoice_pending_writes = 0
         self._invoice_index_lock = threading.RLock()
         self._invoice_index: Optional[Dict[str, Dict[str, Any]]] = None
         self._invoice_index_dirty = False
+
+    @contextmanager
+    def batch_context(self):
+        """Gruppera indexskrivningar under batchkörning/omskanning."""
+        with self.lock:
+            self._batch_depth += 1
+        try:
+            yield
+        finally:
+            with self.lock:
+                self._batch_depth = max(0, self._batch_depth - 1)
+                if self._batch_depth == 0:
+                    self.flush_indexes()
+
+    def flush_indexes(self) -> None:
+        self._save_content_fingerprints(force=True)
+        self._save_invoice_index(force=True)
+        self._content_pending_writes = 0
+        self._invoice_pending_writes = 0
 
     def _load_invoice_index(self) -> Dict[str, Dict[str, Any]]:
         if self._invoice_index is not None:
@@ -3415,10 +3651,15 @@ class SortEngine:
         } if isinstance(entries, dict) else {}
         return self._invoice_index
 
-    def _save_invoice_index(self) -> None:
+    def _save_invoice_index(self, force: bool = False) -> None:
         with self._invoice_index_lock:
             if not self._invoice_index_dirty:
                 return
+            if not force and self._batch_depth > 0:
+                self._invoice_pending_writes += 1
+                if self._invoice_pending_writes < 25:
+                    return
+                self._invoice_pending_writes = 0
             try:
                 _write_json(json_dir() / "invoice_index.json", {
                     "schema": 1, "entries": self._load_invoice_index()})
@@ -3501,15 +3742,29 @@ class SortEngine:
             source = decision.path.resolve()
         except OSError:
             source = decision.path
+        source_norm = os.path.normcase(os.path.abspath(os.fspath(source)))
         candidates = []
+        stack = [os.fspath(base)]
         try:
-            for path in base.rglob("*"):
-                if not path.is_file() or path.suffix.casefold() != ".pdf":
-                    continue
+            while stack:
+                cur = stack.pop()
                 try:
-                    if path.resolve() == source:
-                        continue
-                    candidates.append((path.stat().st_mtime_ns, path))
+                    with os.scandir(cur) as sc:
+                        for entry in sc:
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    stack.append(entry.path)
+                                    continue
+                                if not entry.name.lower().endswith(".pdf"):
+                                    continue
+                                if not entry.is_file(follow_symlinks=False):
+                                    continue
+                                if os.path.normcase(os.path.abspath(entry.path)) == source_norm:
+                                    continue
+                                st = entry.stat(follow_symlinks=False)
+                                candidates.append((st.st_mtime_ns, Path(entry.path)))
+                            except OSError:
+                                continue
                 except OSError:
                     continue
         except OSError:
@@ -3543,6 +3798,7 @@ class SortEngine:
             self.rules.save()
             self._rules_dirty = False
             self._last_rules_save = time.time()
+        self.flush_indexes()
         flush_learned()        # N14: modellen i hamn tillsammans med reglerna
 
     # -- analys ------------------------------------------------------------
@@ -3788,13 +4044,23 @@ class SortEngine:
         self._persisted_content_fingerprints = cleaned
         return cleaned
 
-    def _save_content_fingerprints(self) -> None:
+    def _save_content_fingerprints(self, force: bool = False) -> None:
+        if not self._content_fingerprints_dirty and not force:
+            return
+        if not force and self._batch_depth > 0:
+            self._content_pending_writes += 1
+            if self._content_pending_writes < 25:
+                return
+            self._content_pending_writes = 0
         entries = self._load_content_fingerprints()
         if self._content_fingerprint_path is None:
+            return
+        if not self._content_fingerprints_dirty:
             return
         try:
             _write_json(self._content_fingerprint_path,
                         {"schema_version": 1, "entries": entries})
+            self._content_fingerprints_dirty = False
         except Exception as exc:
             self.log(f"Kunde inte spara dubblettindexet: {exc}", "warn")
 
@@ -3810,22 +4076,45 @@ class SortEngine:
         persisted = self._load_content_fingerprints()
         try:
             if root.is_dir():
-                for base, _dirs, names in os.walk(root):
-                    for name in names:
-                        if Path(name).suffix.casefold() != ".pdf":
-                            continue
-                        path = Path(base) / name
-                        try:
-                            sig = self._content_signature(path)
-                            index.setdefault(sig[0], []).append((path, sig))
-                            key = str(path.resolve())
-                            stored = persisted.get(key)
-                            if stored and (stored["size"], stored["mtime_ns"]) == sig:
-                                digest = stored["sha256"]
-                                self._content_hash_cache[path] = (sig, digest)
-                                fingerprint_index.setdefault(digest, []).append(path)
-                        except OSError:
-                            continue
+                stack: List[Tuple[str, bool]] = [(os.fspath(root), False)]
+                while stack:
+                    cur, has_symlink = stack.pop()
+                    try:
+                        with os.scandir(cur) as sc:
+                            for entry in sc:
+                                try:
+                                    is_link = entry.is_symlink()
+                                    if is_link:
+                                        if entry.is_dir():
+                                            stack.append((entry.path, True))
+                                            continue
+                                        if not entry.is_file():
+                                            continue
+                                    elif entry.is_dir(follow_symlinks=False):
+                                        stack.append((entry.path, has_symlink))
+                                        continue
+                                    elif not entry.is_file(follow_symlinks=False):
+                                        continue
+                                    if not entry.name.lower().endswith(".pdf"):
+                                        continue
+                                    st = entry.stat(follow_symlinks=is_link)
+                                    sig = (
+                                        st.st_size,
+                                        getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9)),
+                                    )
+                                    path = Path(entry.path)
+                                    index.setdefault(sig[0], []).append((path, sig))
+                                    key = (str(path.resolve()) if (has_symlink or is_link)
+                                           else entry.path)
+                                    stored = persisted.get(key)
+                                    if stored and (stored["size"], stored["mtime_ns"]) == sig:
+                                        digest = stored["sha256"]
+                                        self._content_hash_cache[path] = (sig, digest)
+                                        fingerprint_index.setdefault(digest, []).append(path)
+                                except OSError:
+                                    continue
+                    except OSError:
+                        continue
         except OSError:
             pass
         self._content_index_root = root
@@ -3846,12 +4135,13 @@ class SortEngine:
         self._content_hash_cache[path] = (signature, digest)
         return digest
 
-    def _find_content_duplicate(self, out_root: Path, source: Path
+    def _find_content_duplicate(self, out_root: Path, source: Path,
+                                known_hash: str = ""
                                 ) -> Tuple[Optional[Path], Optional[str]]:
         """Hitta identiskt PDF-innehåll var som helst i målmappens träd."""
         try:
             src_sig = self._content_signature(source)
-            src_hash = sha256_file(source)
+            src_hash = known_hash or sha256_file(source)
         except OSError:
             return None, None
         self._refresh_content_index(out_root)
@@ -3885,6 +4175,7 @@ class SortEngine:
                 persisted[str(path)] = {
                     "size": sig[0], "mtime_ns": sig[1], "sha256": digest,
                 }
+                self._content_fingerprints_dirty = True
                 self._save_content_fingerprints()
                 self._content_fingerprint_index.setdefault(digest, []).append(path)
             if self._content_index_root is not None:
@@ -3914,6 +4205,7 @@ class SortEngine:
                 self._content_index[size] = remaining
             else:
                 self._content_index.pop(size, None)
+        self._content_fingerprints_dirty = True
         self._save_content_fingerprints()
 
     def _place_file(self, src: Path, out_root: Path, folder: str,
@@ -4012,8 +4304,11 @@ class SortEngine:
                 elif decision.path.exists():
                     # Innehållsdubblett var som helst under vald målmapp,
                     # även om filnamn, kategori eller årsmapp skiljer sig.
+                    fp = getattr(decision.extraction, "_fp", None)
+                    verified_hash = str(fp[1]) if (fp and len(fp) >= 2 and fp[1]) else ""
                     same_content_file, source_hash = self._find_content_duplicate(
-                        Path(s["output_dir"]), decision.path)
+                        Path(s["output_dir"]), decision.path,
+                        known_hash=verified_hash)
                     if same_content_file is not None:
                         conflict = "content"
                 if conflict:
@@ -4191,7 +4486,7 @@ class SortEngine:
             if words:
                 self.rules.add_keywords(category, words, weight=1.0, source="dialog")
             self.rules.save()
-            _PATTERN_CACHE.clear()
+            _clear_pattern_caches()
 
 
 class FolderWatcher:
@@ -4269,12 +4564,71 @@ class FolderWatcher:
                 continue
         return sigs
 
+    def _iter_pdf_stats(self) -> List[Tuple[str, Path, os.stat_result]]:
+        """Samla (strängsökväg, Path, stat_result) i en scandir-svep utan dubbla stat."""
+        if not self.folder.is_dir():
+            return []
+        exc = [os.path.normcase(os.path.abspath(str(e)))
+               for e in self.excludes if e]
+
+        def _excluded_str(raw_path: str) -> bool:
+            pc = os.path.normcase(os.path.abspath(raw_path))
+            return any(pc == e or pc.startswith(e + os.sep) for e in exc)
+
+        def _keep_name(name: str) -> bool:
+            low = name.lower()
+            return (low.endswith(".pdf")
+                    and not name.startswith(IGNORE_PREFIX)
+                    and not low.endswith(IGNORE_SUFFIX))
+
+        out: List[Tuple[str, Path, os.stat_result]] = []
+        if not self.recursive:
+            try:
+                with os.scandir(self.folder) as sc:
+                    for entry in sc:
+                        try:
+                            if not _keep_name(entry.name):
+                                continue
+                            if exc and _excluded_str(entry.path):
+                                continue
+                            if entry.is_file():
+                                out.append((entry.path, Path(entry.path), entry.stat()))
+                        except OSError:
+                            continue
+            except OSError:
+                return []
+            return out
+
+        stack = [os.fspath(self.folder)]
+        while stack:
+            if self._stop.is_set():
+                return []
+            current = stack.pop()
+            try:
+                with os.scandir(current) as sc:
+                    for entry in sc:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if exc and _excluded_str(entry.path):
+                                    continue
+                                stack.append(entry.path)
+                            elif _keep_name(entry.name):
+                                if exc and _excluded_str(entry.path):
+                                    continue
+                                if entry.is_file():
+                                    out.append((entry.path, Path(entry.path), entry.stat()))
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+        return out
+
     def _loop(self) -> None:
         while not self._stop.is_set():
             self._scan_ticks += 1
             # Snabbväg (snabbare & energisnålare): oförändrad mappstruktur
             # och inga halvfärdiga filer som väntar -> hoppa över fil-stat
-            # denna rond. Var 10:e rond kontrollerar ändå djupt för säkerhet.
+            # denna rond. Var 30:e rond kontrollerar ändå djupt för säkerhet.
             try:
                 if not self._waiting:
                     if not self.recursive:
@@ -4284,7 +4638,7 @@ class FolderWatcher:
                             self._stop.wait(self.interval)
                             continue
                         self._dir_sig = sig
-                    elif self._scan_ticks % 10 != 0:
+                    elif self._scan_ticks % 30 != 0:
                         sigs = self._collect_dir_tree_sigs()
                         if sigs is not None and sigs == self._dir_tree_sigs:
                             self._stop.wait(self.interval)
@@ -4296,19 +4650,21 @@ class FolderWatcher:
             try:
                 current_keys = set()
                 completed = True
-                for pdf in list_pdfs(self.folder, self.recursive, self.excludes):
+                candidates: List[Tuple[str, Path, Tuple[int, float]]] = []
+                for key, pdf, st in self._iter_pdf_stats():
                     if self._stop.is_set():
                         completed = False
                         break
-                    key = str(pdf)
                     current_keys.add(key)
-                    try:
-                        st = pdf.stat()
-                    except OSError:
-                        continue
                     sig = (st.st_size, st.st_mtime)
-                    if self._seen.get(key) == sig:
-                        continue
+                    if self._seen.get(key) != sig:
+                        candidates.append((key, pdf, sig))
+                if candidates and not self._stop.is_set():
+                    candidates.sort(key=lambda item: item[1])
+                for key, pdf, sig in candidates:
+                    if self._stop.is_set():
+                        completed = False
+                        break
                     if not is_stable(pdf, self.stable_seconds):
                         # Skrivs fortfarande, eller saknar %%EOF. Vänta.
                         # Efter 10 svep behandlas den ändå (trasig men stilla fil),
@@ -5006,23 +5362,29 @@ def deskew_pdf_copy(source: Path, destination: Path,
                     page_scale = _bounded_render_zoom(page.rect, scale)
                     pix = page.get_pixmap(
                         matrix=fitz.Matrix(page_scale, page_scale), alpha=False)
-                    with warnings.catch_warnings():
-                        bomb_w = getattr(Image, "DecompressionBombWarning", None)
-                        if bomb_w is not None:
-                            warnings.simplefilter("ignore", bomb_w)
-                        with Image.open(io.BytesIO(pix.tobytes("png"))) as opened:
-                            image = opened.convert("RGB")
-                    correction = (angle if angle is not None else
-                                 float(_deskew_angle(image, max_angle=5.0, steps=11)))
-                    correction = max(-15.0, min(15.0, correction))
-                    corrected = image.rotate(
-                        correction, resample=resampling, expand=True, fillcolor="white")
-                    payload = io.BytesIO()
-                    corrected.save(payload, format="PNG", optimize=True)
-                    new_page = output.new_page(
-                        width=corrected.width / page_scale,
-                        height=corrected.height / page_scale)
-                    new_page.insert_image(new_page.rect, stream=payload.getvalue())
+                    image = _pixmap_to_pil(pix)
+                    del pix
+                    corrected = None
+                    payload = None
+                    try:
+                        correction = (angle if angle is not None else
+                                     float(_deskew_angle(image, max_angle=5.0, steps=11)))
+                        correction = max(-15.0, min(15.0, correction))
+                        corrected = image.rotate(
+                            correction, resample=resampling, expand=True, fillcolor="white")
+                        payload = io.BytesIO()
+                        corrected.save(payload, format="PNG", optimize=True)
+                        new_page = output.new_page(
+                            width=corrected.width / page_scale,
+                            height=corrected.height / page_scale)
+                        new_page.insert_image(new_page.rect, stream=payload.getvalue())
+                    finally:
+                        for obj in (payload, corrected, image):
+                            if obj is not None:
+                                try:
+                                    obj.close()
+                                except Exception:
+                                    pass
                 try:
                     metadata = {k: v for k, v in original.metadata.items()
                                 if k in {"title", "author", "subject", "keywords",
@@ -9858,7 +10220,10 @@ class App:
                 _translate_ui_tree(self.root, _UI_EN)
             except Exception:
                 pass
-        self.root.after(30000, self._schedule_tick)
+        self._schedule_timer_id = self.root.after(
+            30000 if self.settings.get("schedule_enabled", False) else 120000,
+            self._schedule_tick,
+        )
         # Kontrollera dygnsintervallet när GUI:t hunnit visas, och därefter
         # en gång i timmen så en app som står öppen också rensar dagligen.
         self.root.after(3000, self._cache_cleanup_tick)
@@ -10088,10 +10453,55 @@ class App:
         session_log("gui", msg, level)
         self._log_gui(msg, level)
 
+    _MAX_LOGBOX_LINES = 1500
+
+    def _trim_logbox(self) -> None:
+        logbox = getattr(self, "logbox", None)
+        if logbox is None:
+            return
+        try:
+            total = int(str(logbox.index("end-1c")).split(".")[0])
+            if total > self._MAX_LOGBOX_LINES + 250:
+                cutoff = total - self._MAX_LOGBOX_LINES
+                logbox.configure(state="normal")
+                logbox.delete("1.0", f"{cutoff}.0")
+                logbox.configure(state="disabled")
+        except Exception:
+            pass
+
+    def _trim_idle_memory(self, aggressive: bool = False) -> None:
+        """Släpp överflödiga temporära cacheposter och minnesbuffertar vid vila."""
+        self._trim_logbox()
+        if aggressive:
+            _clear_zones_cache()
+            try:
+                TEXT_CACHE.trim_to(64, 2 * 1024 * 1024)
+            except Exception:
+                pass
+            gc.collect()
+            try:
+                import ctypes
+                if sys.platform.startswith("win"):
+                    handle = ctypes.windll.kernel32.GetCurrentProcess()
+                    ctypes.windll.kernel32.SetProcessWorkingSetSize(
+                        handle, ctypes.c_size_t(-1), ctypes.c_size_t(-1))
+                elif sys.platform.startswith("linux"):
+                    libc = ctypes.CDLL("libc.so.6")
+                    libc.malloc_trim(0)
+            except Exception:
+                pass
+        else:
+            with _ZONES_LOCK:
+                _trim_zones_cache_locked(
+                    max(16, _ZONES_CACHE_LIMIT // 2),
+                    max(1024 * 1024, _ZONES_CACHE_MAX_BYTES // 2),
+                )
+
     def _log_gui(self, msg: str, level: str = "info") -> None:
         self.logbox.configure(state="normal")
         self.logbox.insert("end", f"{datetime.now():%H:%M:%S}  ", "time")
         self.logbox.insert("end", f"{msg}\n", level)
+        self._trim_logbox()
         self.logbox.see("end")
         self.logbox.configure(state="disabled")
 
@@ -12803,6 +13213,7 @@ class App:
             except Exception:
                 pass
             self._archive_search_window = None
+            self._trim_idle_memory(aggressive=False)
 
         def run_search(_event=None) -> None:
             term = query.get().strip()
@@ -12820,13 +13231,21 @@ class App:
                 tree.delete(item)
             state["rows"] = []
             root = Path(output)
-            files = list_pdfs(root, recursive=True)
-            status.configure(text=(
-                f"Searching {len(files)} PDF files…" if english else
-                f"Söker i {len(files)} PDF-filer…"))
+            status.configure(text=text_for(
+                "Letar upp PDF-filer i arkivet…",
+                "Finding PDF files in archive…"))
             search_button.configure(state="disabled")
 
             def worker() -> None:
+                files = list_pdfs(root, recursive=True)
+                if cancel.is_set():
+                    return
+                total_files = len(files)
+                self._post(lambda count=total_files: (
+                    status.configure(text=(
+                        f"Searching {count} PDF files…" if english else
+                        f"Söker i {count} PDF-filer…"))
+                    if alive() else None))
                 found: List[Dict[str, Any]] = []
                 errors = 0
                 ocr_partial = 0
@@ -12852,13 +13271,13 @@ class App:
                         errors += 1
                         session_error("arkivsökning", exc)
                     if number % 20 == 0:
-                        text = (f"Searching… {number} of {len(files)} PDF files"
+                        text = (f"Searching… {number} of {total_files} PDF files"
                                 if english else
-                                f"Söker… {number} av {len(files)} PDF-filer")
+                                f"Söker… {number} av {total_files} PDF-filer")
                         self._post(lambda text=text: (
                             status.configure(text=text) if alive() else None))
                 self._post(lambda: finish(found, errors, ocr_partial, term,
-                                          len(files), limited))
+                                          total_files, limited))
 
             threading.Thread(target=worker, daemon=True,
                              name="arkivsökning").start()
@@ -13104,9 +13523,17 @@ class App:
                 if max_w:
                     sheet_state["cell_w"] = max_w
                 sheet._contact_sheet_images = refs
+                shown = len(thumbnails)
+                thumbnails.clear()
+                sheet.bind(
+                    "<Destroy>",
+                    lambda e: (refs.clear(), setattr(sheet, "_contact_sheet_images", ()))
+                    if getattr(e, "widget", None) is sheet else None,
+                    add="+",
+                )
                 sheet_state["cols"] = 0
                 reflow_sheet()
-                note.configure(text=(f"Visar {len(thumbnails)} av {total} sidor. "
+                note.configure(text=(f"Visar {shown} av {total} sidor. "
                                      "Originalfilen har inte ändrats."))
 
             threading.Thread(target=render_worker, daemon=True,
@@ -13237,7 +13664,9 @@ class App:
                 or self.settings["max_pages_text"] != tidigare_sidor
                 or self.settings.get("ocr_quality", "high") != tidigare_kvalitet):
             TEXT_CACHE.clear()
+        TEXT_CACHE.configure_limits(bool(self.settings.get("low_memory_mode", False)))
         save_settings(self.settings)
+        self._reschedule_tick()
         if hasattr(self, "archive_watcher"):
             self._sync_archive_watch()
         self._update_pills()
@@ -13437,13 +13866,17 @@ class App:
             try:
                 batch_size = processing_batch_size(
                     self.settings, workers, total)
-                with concurrent.futures.ThreadPoolExecutor(
-                        max_workers=workers,
-                        thread_name_prefix="pdfsorter-sort") as pool:
-                    for start in range(0, total, batch_size):
-                        batch = files[start:start + batch_size]
-                        for _ in pool.map(job, batch):
-                            pass
+                batch_ctx = (self.engine.batch_context()
+                             if hasattr(self.engine, "batch_context")
+                             else nullcontext())
+                with batch_ctx:
+                    with concurrent.futures.ThreadPoolExecutor(
+                            max_workers=workers,
+                            thread_name_prefix="pdfsorter-sort") as pool:
+                        for start in range(0, total, batch_size):
+                            batch = files[start:start + batch_size]
+                            for _ in pool.map(job, batch):
+                                pass
             except Exception as exc:
                 self._fel(exc, "batchsortering")
                 self._log_threadsafe(f"Sorteringen avbröts: {exc}", "err")
@@ -13480,6 +13913,7 @@ class App:
         self._refresh_categories()
         self._refresh_history()
         self._sync_tray()
+        self._trim_idle_memory(aggressive=(total >= 20 and not self.visible))
         if sorted_n and self.settings.get("notify", True) and not self.visible:
             self._notify(f"{sorted_n} filer sorterade"
                          + (f", {len(self.queue)} väntar på granskning"
@@ -13674,92 +14108,100 @@ class App:
         current_cat = current_categories[0]
         if not current_cat.get("enabled", True):
             return
+        src_path = Path(path)
+        was_cached = TEXT_CACHE.get(src_path) is not None
+        keep_cached = False
         try:
-            decision = self.engine.analyze(Path(path))
-        except Exception as exc:
-            self._log_threadsafe(f"Arkivkontroll kunde inte läsa {Path(path).name}: {exc}",
-                                 "warn")
-            return
-        if decision.status in {"ignored", "error"}:
-            return
-
-        exact = exact_support_matches(self.rules, decision.extraction)
-        if len(exact) == 1:
-            target_category = next(iter(exact))
-        elif decision.status == "auto" and decision.best:
-            target_category = decision.best.name
-        else:
-            return
-        target_cat = self.rules.get(target_category)
-        if not target_cat or not target_cat.get("enabled", True):
-            return
-        category_changed = target_cat["name"] != current_cat["name"]
-
-        # For the same category, only audit a subfolder when a user has
-        # configured an exact word/template or confirmed manual types. Merely
-        # lacking a route is not proof that an existing folder is wrong.
-        mapped_sub, has_mapping = match_subfolder_keyword(
-            self.rules, target_category, decision.extraction)
-        mapped_targets, _active_mappings = subfolder_keyword_matches(
-            self.rules, target_category, decision.extraction)
-        template_sub, has_template = match_subfolder_template(
-            self.rules, target_category, decision.extraction)
-        _learned_sub, has_learned_types = learned_manual_subfolder(
-            target_category, decision.extraction)
-        has_type_rules = has_mapping or has_template or has_learned_types
-        if not category_changed and not has_type_rules:
-            return
-
-        if decision.status == "auto":
-            expected, error = self.engine.destination_for(
-                decision, target_category, automatic=True)
-        elif has_mapping and mapped_sub:
-            expected, error = self.engine.destination_for(
-                decision, target_category, mapped_sub)
-        elif has_template and template_sub:
-            expected, error = self.engine.destination_for(
-                decision, target_category, template_sub)
-        elif has_learned_types and _learned_sub:
-            expected, error = self.engine.destination_for(
-                decision, target_category, _learned_sub)
-        else:
-            expected, error = None, "Dokumenttypen matchar inte entydigt."
-
-        if expected is not None and not error:
             try:
-                if expected.resolve() == Path(path).resolve():
+                decision = self.engine.analyze(src_path)
+            except Exception as exc:
+                self._log_threadsafe(f"Arkivkontroll kunde inte läsa {src_path.name}: {exc}",
+                                     "warn")
+                return
+            if decision.status in {"ignored", "error"}:
+                return
+
+            exact = exact_support_matches(self.rules, decision.extraction)
+            if len(exact) == 1:
+                target_category = next(iter(exact))
+            elif decision.status == "auto" and decision.best:
+                target_category = decision.best.name
+            else:
+                return
+            target_cat = self.rules.get(target_category)
+            if not target_cat or not target_cat.get("enabled", True):
+                return
+            category_changed = target_cat["name"] != current_cat["name"]
+
+            # For the same category, only audit a subfolder when a user has
+            # configured an exact word/template or confirmed manual types. Merely
+            # lacking a route is not proof that an existing folder is wrong.
+            mapped_sub, has_mapping = match_subfolder_keyword(
+                self.rules, target_category, decision.extraction)
+            mapped_targets, _active_mappings = subfolder_keyword_matches(
+                self.rules, target_category, decision.extraction)
+            template_sub, has_template = match_subfolder_template(
+                self.rules, target_category, decision.extraction)
+            _learned_sub, has_learned_types = learned_manual_subfolder(
+                target_category, decision.extraction)
+            has_type_rules = has_mapping or has_template or has_learned_types
+            if not category_changed and not has_type_rules:
+                return
+
+            if decision.status == "auto":
+                expected, error = self.engine.destination_for(
+                    decision, target_category, automatic=True)
+            elif has_mapping and mapped_sub:
+                expected, error = self.engine.destination_for(
+                    decision, target_category, mapped_sub)
+            elif has_template and template_sub:
+                expected, error = self.engine.destination_for(
+                    decision, target_category, template_sub)
+            elif has_learned_types and _learned_sub:
+                expected, error = self.engine.destination_for(
+                    decision, target_category, _learned_sub)
+            else:
+                expected, error = None, "Dokumenttypen matchar inte entydigt."
+
+            if expected is not None and not error:
+                try:
+                    if expected.resolve() == src_path.resolve():
+                        return
+                except OSError:
+                    pass
+            if not category_changed and not (has_mapping and mapped_sub
+                                             or has_template and template_sub
+                                             or has_learned_types and _learned_sub):
+                # No matching folder word just means we cannot infer its type.
+                # Multiple mapped destinations are a real conflict, so queue them.
+                unresolved_template = has_template and not template_sub
+                unresolved_learned = has_learned_types and not _learned_sub
+                if len(mapped_targets) < 2 and not unresolved_template and not unresolved_learned:
                     return
-            except OSError:
-                pass
-        if not category_changed and not (has_mapping and mapped_sub
-                                         or has_template and template_sub
-                                         or has_learned_types and _learned_sub):
-            # No matching folder word just means we cannot infer its type.
-            # Multiple mapped destinations are a real conflict, so queue them.
-            unresolved_template = has_template and not template_sub
-            unresolved_learned = has_learned_types and not _learned_sub
-            if len(mapped_targets) < 2 and not unresolved_template and not unresolved_learned:
-                return
-        if decision.status == "auto" and self.settings.get("action", "move") == "move" \
-                and not self.settings.get("dry_run", False) and not error:
-            ok, message = self.engine.apply(
-                decision, target_category,
-                decision.best.matched if decision.best else [], "auto")
-            if ok:
-                self._log_threadsafe(
-                    f"Arkivkontroll flyttade {Path(path).name} från "
-                    f"{current_cat['name']} till {target_cat['name']}.", "ok")
-                self._note_watch_activity(sorted_file=True)
-                return
-            decision.status = "ask"
-            decision.reason = message
-        else:
-            decision.status = "ask"
-            decision.reason = ("Arkivkontrollen hittade en möjlig felplacering "
-                               f"(nu: {current_cat['name']}, förslag: "
-                               f"{target_cat['name']}). "
-                               + (error or "Bekräfta rätt kategori/undermapp."))
-        self._handle(decision, from_watch=True)
+            if decision.status == "auto" and self.settings.get("action", "move") == "move" \
+                    and not self.settings.get("dry_run", False) and not error:
+                ok, message = self.engine.apply(
+                    decision, target_category,
+                    decision.best.matched if decision.best else [], "auto")
+                if ok:
+                    self._log_threadsafe(
+                        f"Arkivkontroll flyttade {src_path.name} från "
+                        f"{current_cat['name']} till {target_cat['name']}.", "ok")
+                    self._note_watch_activity(sorted_file=True)
+                    return
+                decision.status = "ask"
+                decision.reason = message
+            else:
+                decision.status = "ask"
+                decision.reason = ("Arkivkontrollen hittade en möjlig felplacering "
+                                   f"(nu: {current_cat['name']}, förslag: "
+                                   f"{target_cat['name']}). "
+                                   + (error or "Bekräfta rätt kategori/undermapp."))
+            keep_cached = True
+            self._handle(decision, from_watch=True)
+        finally:
+            if not was_cached and not keep_cached:
+                TEXT_CACHE.forget(src_path)
 
     def _on_watched_file(self, path: Path) -> None:
         # En watcher-tråd kan precis hinna lämna sin callback när användaren
@@ -14949,7 +15391,7 @@ class App:
             return
         self.rules.remove_category(name)
         self.rules.save()
-        _PATTERN_CACHE.clear()
+        _clear_pattern_caches()
         self._refresh_categories()
 
     def _category_clear_backup_files(self) -> List[Path]:
@@ -15025,7 +15467,7 @@ class App:
                 parent=self.root)
             return
 
-        _PATTERN_CACHE.clear()
+        _clear_pattern_caches()
         self._update_category_restore_button()
         self._refresh_categories()
         self._log(f"Tog bort alla {count} kategorier och {total_words} stödord", "warn")
@@ -15072,7 +15514,7 @@ class App:
             backup.unlink()
         except OSError:
             pass
-        _PATTERN_CACHE.clear()
+        _clear_pattern_caches()
         self._warm_patterns()
         self._update_category_restore_button()
         self._refresh_categories()
@@ -15681,7 +16123,7 @@ class App:
             return
         self.rules.add_keywords(name, words, source="user")
         self.rules.save()
-        _PATTERN_CACHE.clear()
+        _clear_pattern_caches()
         self._refresh_categories(name)
 
     def _kw_remove(self) -> None:
@@ -15703,7 +16145,7 @@ class App:
         for w in words:
             self.rules.remove_keyword(name, w)
         self.rules.save()
-        _PATTERN_CACHE.clear()
+        _clear_pattern_caches()
         self._log(f"Tog bort {len(words)} stödord från \"{name}\"", "info")
         self._refresh_categories(name)
 
@@ -15724,7 +16166,7 @@ class App:
             cat["keywords"] = []
         self.rules._rebuild_index()
         self.rules.save()
-        _PATTERN_CACHE.clear()
+        _clear_pattern_caches()
         self._refresh_categories()
         self._log(f"Rensade alla {total} stödord i samtliga kategorier", "warn")
 
@@ -15757,7 +16199,7 @@ class App:
         for k in unused:
             self.rules.remove_keyword(name, k["text"])
         self.rules.save()
-        _PATTERN_CACHE.clear()
+        _clear_pattern_caches()
         self._log(f"Rensade {len(unused)} oanvända stödord från \"{name}\"", "info")
         self._refresh_categories(name)
 
@@ -15817,7 +16259,7 @@ class App:
                 kw["text"] = text
                 break
         self.rules.save()
-        _PATTERN_CACHE.clear()
+        _clear_pattern_caches()
         self._log(f"Ändrade stödordet \"{gammalt}\" till \"{text}\"", "info")
         self._refresh_categories(name)
 
@@ -15859,7 +16301,7 @@ class App:
             cat["keywords"] = [k for k in cat["keywords"] if k["text"] != w]
             flyttade.append(w)
         self.rules.save()
-        _PATTERN_CACHE.clear()
+        _clear_pattern_caches()
         self._log(f"Flyttade {len(flyttade)} stödord från \"{name}\" "
                   f"till \"{mål}\"", "info")
         self._refresh_categories(name)
@@ -15927,7 +16369,7 @@ class App:
             if kw["text"] in targets:
                 kw["weight"] = float(val)
         self.rules.save()
-        _PATTERN_CACHE.clear()
+        _clear_pattern_caches()
         self._refresh_categories(name)
 
     def _export(self) -> None:
@@ -16018,7 +16460,7 @@ class App:
             summary = (f"Ersatte alla regler med {len(incoming)} kategorier och "
                        f"{total_words} stödord.\n\nSäkerhetskopia: {backup}")
         self.rules.save()
-        _PATTERN_CACHE.clear()
+        _clear_pattern_caches()
         self._warm_patterns()
         self._refresh_categories()
         self.messagebox.showinfo(APP_NAME, summary, parent=self.root)
@@ -16567,13 +17009,17 @@ class App:
 
         try:
             batch_size = processing_batch_size(self.settings, workers, len(files))
-            with concurrent.futures.ThreadPoolExecutor(
-                    max_workers=workers,
-                    thread_name_prefix="pdfsorter-rescan") as pool:
-                for start in range(0, len(files), batch_size):
-                    batch = files[start:start + batch_size]
-                    for _ in pool.map(job, batch):
-                        pass
+            batch_ctx = (self.engine.batch_context()
+                         if hasattr(self.engine, "batch_context")
+                         else nullcontext())
+            with batch_ctx:
+                with concurrent.futures.ThreadPoolExecutor(
+                        max_workers=workers,
+                        thread_name_prefix="pdfsorter-rescan") as pool:
+                    for start in range(0, len(files), batch_size):
+                        batch = files[start:start + batch_size]
+                        for _ in pool.map(job, batch):
+                            pass
         except Exception as exc:
             self._log_threadsafe(f"Omskanningen avbröts: {exc}", "err")
         finally:
@@ -16605,6 +17051,7 @@ class App:
         self._refresh_queue()
         self._refresh_categories()
         self._refresh_history()
+        self._trim_idle_memory(aggressive=False)
         if self.queue and self.visible:
             self._process_queue()
         elif self.queue:
@@ -17101,7 +17548,7 @@ class App:
                 return
             self.rules.categories = incoming.categories
             self.rules.save()
-            _PATTERN_CACHE.clear()
+            _clear_pattern_caches()
             self._warm_patterns()
             self._refresh_categories()
             self._log(f"Matchningar sparade: {len(incoming.categories)} kategorier",
@@ -17266,6 +17713,24 @@ class App:
         self.root.after_idle(layout_help_bar)
 
     # -- uppdatering från Git (2026-10-16) ------------------------------
+    def _reschedule_tick(self) -> None:
+        root = getattr(self, "root", None)
+        if root is None:
+            return
+        old = getattr(self, "_schedule_timer_id", None)
+        if old is not None:
+            try:
+                root.after_cancel(old)
+            except Exception:
+                pass
+            self._schedule_timer_id = None
+        try:
+            delay = (30000 if self.settings.get("schedule_enabled", False)
+                     else 120000)
+            self._schedule_timer_id = root.after(delay, self._schedule_tick)
+        except Exception:
+            pass
+
     def _schedule_tick(self) -> None:
         """1.1.0: schemalagd sortering - kör en sortering per dag vid
         inställt klockslag medan appen är igång (även i systemfältet)."""
@@ -17285,10 +17750,8 @@ class App:
                     self._sort_now()
         except Exception:
             pass
-        try:
-            self.root.after(30000, self._schedule_tick)
-        except Exception:
-            pass
+        self._schedule_timer_id = None
+        self._reschedule_tick()
 
     def _export_archive_gui(self) -> None:
         """1.1.0 (#7): exportera årsarkiv som öppen mapp + HTML-index."""
@@ -19412,6 +19875,16 @@ class App:
                 "appen fortsätter i systemfältet")
         self.visible = False
         self._sync_tray()
+        try:
+            self.root.after(
+                1500,
+                lambda: self._trim_idle_memory(aggressive=True)
+                if (not getattr(self, "visible", True)
+                    and not getattr(self, "_busy", False))
+                else None,
+            )
+        except Exception:
+            pass
         if not getattr(self, "_hide_hint_shown", False):
             self._hide_hint_shown = True
             self._notify("Fortsätter i bakgrunden. Klicka på ikonen i "

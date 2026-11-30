@@ -98,18 +98,37 @@ def normalize(text: str) -> str:
     bygger på den. pdfsorter.py importerar samma funktion härifrån, så det
     finns bara en variant.
     """
-    text = unicodedata.normalize("NFKC", text or "").casefold()
-    return re.sub(r"[\s\u00a0]+", " ", text).strip()
+    raw = text or ""
+    if raw.isascii():
+        return " ".join(raw.casefold().split())
+    return " ".join(unicodedata.normalize("NFKC", raw).casefold().split())
 
 
 MIN_TEXT_CHARS = 120   # under detta antas PDF:en vara en skannad bild
 
+_MOD_PROBE_LOCK = threading.Lock()
+_MOD_MISS_CACHE: Dict[str, float] = {}
+_MOD_MISS_TTL = 30.0
+_TESS_PROBE_LOCK = threading.Lock()
+_TESS_PROBE_CACHE: Tuple[float, Optional[str]] = (0.0, None)
+
 
 def _have(module: str) -> bool:
+    if module in sys.modules:
+        return sys.modules[module] is not None
+    now = time.monotonic()
+    with _MOD_PROBE_LOCK:
+        miss_at = _MOD_MISS_CACHE.get(module)
+        if miss_at is not None and (now - miss_at) < _MOD_MISS_TTL:
+            return False
     try:
         __import__(module)
+        with _MOD_PROBE_LOCK:
+            _MOD_MISS_CACHE.pop(module, None)
         return True
     except Exception:
+        with _MOD_PROBE_LOCK:
+            _MOD_MISS_CACHE[module] = now
         return False
 
 
@@ -150,39 +169,50 @@ _TESSERACT_OVERRIDE: Optional[str] = None
 def set_tesseract_path(path: str) -> None:
     """Peka ut tesseract.exe manuellt. Tom sträng eller obefintlig fil
     rensar valet - appen faller tillbaka på standardsökningen."""
-    global _TESSERACT_OVERRIDE
+    global _TESSERACT_OVERRIDE, _TESS_PROBE_CACHE
     p = str(path or "").strip()
     if p and Path(p).is_file():
         _TESSERACT_OVERRIDE = p
     else:
         _TESSERACT_OVERRIDE = None
+    with _TESS_PROBE_LOCK:
+        _TESS_PROBE_CACHE = (0.0, None)
 
 
 def tesseract_binary() -> Optional[str]:
+    global _TESS_PROBE_CACHE
     if _TESSERACT_OVERRIDE and Path(_TESSERACT_OVERRIDE).is_file():
         return _TESSERACT_OVERRIDE
-    exe = shutil.which("tesseract")
-    if exe:
-        return exe
-    if sys.platform.startswith("win"):
-        # Även användarnivå-installation (LOCALAPPDATA) - dit hamnar den
-        # när installationen körs utan admin.
-        import os as _os
-        cand_extra = []
-        local = _os.environ.get("LOCALAPPDATA")
-        if local:
-            cand_extra.append(
-                Path(local) / "Programs" / "Tesseract-OCR" / "tesseract.exe")
-        for cand in [r"C:\Program Files\Tesseract-OCR\tesseract.exe",
-                     r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"
-                     ] + cand_extra:
-            if Path(cand).exists():
-                return str(cand)
-    elif sys.platform == "darwin":
-        for cand in ("/opt/homebrew/bin/tesseract", "/usr/local/bin/tesseract"):
-            if Path(cand).exists():
-                return cand
-    return None
+    now = time.monotonic()
+    with _TESS_PROBE_LOCK:
+        ts, cached = _TESS_PROBE_CACHE
+        if ts > 0.0 and (now - ts) < 15.0:
+            return cached
+    found: Optional[str] = shutil.which("tesseract")
+    if not found:
+        if sys.platform.startswith("win"):
+            # Även användarnivå-installation (LOCALAPPDATA) - dit hamnar den
+            # när installationen körs utan admin.
+            import os as _os
+            cand_extra = []
+            local = _os.environ.get("LOCALAPPDATA")
+            if local:
+                cand_extra.append(
+                    Path(local) / "Programs" / "Tesseract-OCR" / "tesseract.exe")
+            for cand in [r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+                         r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe"
+                         ] + cand_extra:
+                if Path(cand).exists():
+                    found = str(cand)
+                    break
+        elif sys.platform == "darwin":
+            for cand in ("/opt/homebrew/bin/tesseract", "/usr/local/bin/tesseract"):
+                if Path(cand).exists():
+                    found = cand
+                    break
+    with _TESS_PROBE_LOCK:
+        _TESS_PROBE_CACHE = (now, found)
+    return found
 
 
 def ocr_available() -> bool:
@@ -336,7 +366,7 @@ class Extraction:
     date_candidates: List[Tuple[date, str]] = field(default_factory=list)
     #: Avkodade QR-/streckkoder och extraherade starka identifierare (#203).
     barcodes: List[str] = field(default_factory=list)
-    _combined_cache_key: Optional[Tuple[str, int, str, int]] = field(
+    _combined_cache_key: Optional[Tuple[Any, ...]] = field(
         default=None, init=False, repr=False, compare=False)
     _combined_cache_val: str = field(
         default="", init=False, repr=False, compare=False)
@@ -350,7 +380,16 @@ class Extraction:
         brevhuvud, och en fil som hette "offert_101.pdf" fick analysen att
         tro att dokumentet började med ordet "offert".
         """
-        key = (self.text, len(self.metadata), self.filename_text, len(self.barcodes))
+        meta_items = tuple(
+            (k, str(v)) for k, v in self.metadata.items()
+            if v and not k.startswith("_")
+        )
+        barcodes_t = tuple(c for c in self.barcodes if c)
+        if not meta_items and not barcodes_t and not self.filename_text:
+            self._combined_cache_key = None
+            self._combined_cache_val = ""
+            return self.text
+        key = (self.text, meta_items, self.filename_text, barcodes_t)
         if self._combined_cache_key == key:
             return self._combined_cache_val
         # Radbrytning mellan fälten, inte mellanslag. Med mellanslag flyter
@@ -359,15 +398,22 @@ class Extraction:
         # som inte finns i dokumentet.
         # Metadata som redan ingår i brödtexten hoppas över - annars
         # dubbelräknas t.ex. titeln i matchningen (korrekthet/design).
-        norm = normalize(self.text)
-        meta = "\n".join(str(v) for k, v in self.metadata.items()
-                         if v and not k.startswith("_")
-                         and normalize(str(v)) not in norm)
-        barcode_block = "\n".join(
-            f"[QR/Streckkod] {code}" for code in self.barcodes
-            if code and f"[QR/Streckkod] {code}".casefold() not in norm
-        )
-        val = "\n".join(p for p in (self.text, meta, barcode_block, self.filename_text) if p)
+        if meta_items or barcodes_t:
+            norm = normalize(self.text)
+            meta = "\n".join(
+                v for _k, v in meta_items if normalize(v) not in norm)
+            barcode_block = "\n".join(
+                f"[QR/Streckkod] {code}" for code in barcodes_t
+                if f"[QR/Streckkod] {code}".casefold() not in norm
+            )
+        else:
+            meta = ""
+            barcode_block = ""
+        if not meta and not barcode_block and not self.filename_text:
+            val = self.text
+        else:
+            val = "\n".join(
+                p for p in (self.text, meta, barcode_block, self.filename_text) if p)
         self._combined_cache_key = key
         self._combined_cache_val = val
         return val
@@ -456,6 +502,16 @@ class Extraction:
                 f"datum={self.doc_date}>")
 
 
+_BREAK_TITLE_RE = re.compile(
+    r"\b(?:faktura|invoice|kvitto|receipt|kreditfaktura|credit\s+note|"
+    r"orderbekräftelse|orderbekraftelse|purchase\s+order|offert)\b", re.I)
+_BREAK_ID_RE = re.compile(
+    r"\b(?:faktura(?:nummer|nr)?|invoice(?:\s*(?:number|no\.?|#))?|"
+    r"kvitto(?:nummer|nr)?|order(?:nummer|nr)?|credit\s+note(?:\s*no\.?)?)"
+    r"[ \t]*[:#.]?[ \t]*([A-Z0-9][A-Z0-9./_-]{2,})", re.I)
+_BREAK_ID_NORM_RE = re.compile(r"[^a-z0-9]")
+
+
 def _possible_document_breaks(page_starts: List[str]) -> List[int]:
     """Konservativ signal för PDF:er som verkar innehålla flera fakturor.
 
@@ -463,13 +519,6 @@ def _possible_document_breaks(page_starts: List[str]) -> List[int]:
     dokumentnummer. Upprepade sidhuvuden med samma nummer ger därför inte
     förslag om delning. Resultatet är 1-baserade sidnummer.
     """
-    title = re.compile(
-        r"\b(?:faktura|invoice|kvitto|receipt|kreditfaktura|credit\s+note|"
-        r"orderbekräftelse|orderbekraftelse|purchase\s+order|offert)\b", re.I)
-    identifier = re.compile(
-        r"\b(?:faktura(?:nummer|nr)?|invoice(?:\s*(?:number|no\.?|#))?|"
-        r"kvitto(?:nummer|nr)?|order(?:nummer|nr)?|credit\s+note(?:\s*no\.?)?)"
-        r"[ \t]*[:#.]?[ \t]*([A-Z0-9][A-Z0-9./_-]{2,})", re.I)
     previous_id = None
     breaks = []
     for index, raw in enumerate(page_starts or []):
@@ -477,12 +526,12 @@ def _possible_document_breaks(page_starts: List[str]) -> List[int]:
                            if line.strip())[:1400]
         lines = start.splitlines()[:10]
         intro = "\n".join(lines)
-        if not title.search(intro):
+        if not _BREAK_TITLE_RE.search(intro):
             continue
-        match = identifier.search(intro)
+        match = _BREAK_ID_RE.search(intro)
         if not match:
             continue
-        doc_id = re.sub(r"[^a-z0-9]", "", match.group(1).casefold())
+        doc_id = _BREAK_ID_NORM_RE.sub("", match.group(1).casefold())
         if previous_id is not None and doc_id != previous_id:
             breaks.append(index + 1)
         previous_id = doc_id
@@ -508,13 +557,18 @@ def _useful_meta(value: str) -> bool:
                                     "openoffice", "anonymous", "unspecified"))
 
 
+_CLEAN_HYPHEN_RE = re.compile(r"([^\W_])-\s*\n\s*")
+_CLEAN_HSPACE_RE = re.compile(r"[ \t\u00a0]+")
+_CLEAN_NL_RE = re.compile(r"\n{3,}")
+
+
 def _clean(text: str) -> str:
     text = (text or "").replace("\u00ad", "").replace("\x00", " ")
     # Avstavning över radbrytning läks ihop: "Pilkington-\nSverige AB" blir
     # "Pilkington Sverige AB" - annars tappar matchningen firmanamnet.
-    text = re.sub(r"([^\W_])-\s*\n\s*", r"\1 ", text)
-    text = re.sub(r"[ \t\u00a0]+", " ", text)
-    return re.sub(r"\n{3,}", "\n\n", text).strip()
+    text = _CLEAN_HYPHEN_RE.sub(r"\1 ", text)
+    text = _CLEAN_HSPACE_RE.sub(" ", text)
+    return _CLEAN_NL_RE.sub("\n\n", text).strip()
 
 
 #: Hur stor andel av sidan som räknas som sidhuvud respektive sidfot.
@@ -666,7 +720,7 @@ def _x_pymupdf(path: Path, max_pages: int) -> Tuple[str, Dict[str, str], int, in
     # existing matcher while preserving per-page snippets.
     text = _clean("\f".join(sidtexter))
     meta["_page_starts"] = json.dumps([
-        "\n".join(line.strip() for line in page.splitlines()
+        "\n".join(line.strip() for line in page[:4000].splitlines()
                     if line.strip())[:1200]
         for page in sidtexter
     ], ensure_ascii=False)
@@ -674,16 +728,10 @@ def _x_pymupdf(path: Path, max_pages: int) -> Tuple[str, Dict[str, str], int, in
     # Sidhuvud/sidfot från ALLA sidor (ANVÄNDARORDER: matcha på alla blad):
     # avsändarens org.nr upprepas i sidfoten på varje sida, så deduplicerade
     # band från hela dokumentet ger säkrare avsändarbevis än bara sida 1-3.
-    def _unika(lista):
-        out = []
-        for x in lista:
-            if x not in out:
-                out.append(x)
-        return out
     if header_txt:
-        meta["_page_header"] = _clean("\n".join(_unika(header_txt)[:10]))
+        meta["_page_header"] = _clean("\n".join(list(dict.fromkeys(header_txt))[:10]))
     if footer_txt:
-        meta["_page_footer"] = _clean("\n".join(_unika(footer_txt)[:10]))
+        meta["_page_footer"] = _clean("\n".join(list(dict.fromkeys(footer_txt))[:10]))
     tp = token_page_counts(sidtexter)
     if tp:
         meta["_token_pages"] = json.dumps(tp, ensure_ascii=False)
@@ -759,9 +807,18 @@ def _win_dold() -> Dict[str, Any]:
     return {"startupinfo": si, "creationflags": 0x08000000}
 
 
+def _pixmap_to_pil(pix) -> Any:
+    """Konvertera en PyMuPDF-pixmap direkt till PIL.Image utan PNG-omväg."""
+    from PIL import Image
+    samples = getattr(pix, "samples", None)
+    if samples is not None and getattr(pix, "n", 0) == 3:
+        with _quiet_decompression_warning():
+            return Image.frombytes("RGB", (pix.width, pix.height), samples)
+    return _open_image_quiet(io.BytesIO(pix.tobytes("png")))
+
+
 def _render_pages(path: Path, max_pages: int, dpi: int = 200) -> List[Any]:
     """Rendera de första sidorna till PIL-bilder (för OCR)."""
-    from PIL import Image
     images: List[Any] = []
     if has_pymupdf():
         pymupdf = _open_pymupdf()
@@ -774,15 +831,7 @@ def _render_pages(path: Path, max_pages: int, dpi: int = 200) -> List[Any]:
                 zoom = _bounded_render_zoom(page.rect, requested_zoom)
                 pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom),
                                       alpha=False)
-                # Bygg PIL-bilden direkt ur pixmapens RGB-buffert utan att
-                # koda/avkoda PNG-bytes i onödan (snabbare & mindre minne).
-                samples = getattr(pix, "samples", None)
-                if samples is not None and getattr(pix, "n", 0) == 3:
-                    with _quiet_decompression_warning():
-                        im = Image.frombytes("RGB", (pix.width, pix.height), samples)
-                else:
-                    im = _open_image_quiet(io.BytesIO(pix.tobytes("png")))
-                images.append(im)
+                images.append(_pixmap_to_pil(pix))
                 del pix
         return images
     exe = shutil.which("pdftoppm")
@@ -1277,7 +1326,8 @@ def header_images(path: Path) -> List[Any]:
                 zoom = _bounded_render_zoom(clip, 4.0)
                 pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom),
                                       clip=clip, alpha=False)
-                crops.append(_open_image_quiet(io.BytesIO(pix.tobytes("png"))))
+                crops.append(_pixmap_to_pil(pix))
+                del pix
     except Exception:
         return []
     return crops
@@ -1322,7 +1372,8 @@ def embedded_images(path: Path, max_images: int = 6,
                 zoom = _bounded_render_zoom(clip, 3.0)
                 pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom),
                                       clip=clip, alpha=False)
-                crops.append(_open_image_quiet(io.BytesIO(pix.tobytes("png"))))
+                crops.append(_pixmap_to_pil(pix))
+                del pix
         return crops
     except Exception:
         return crops
@@ -1434,10 +1485,11 @@ def decode_image_barcodes(img: Any) -> List[Tuple[str, str]]:
         pass
 
     if not hits:
+        rgb = None
         try:
             import cv2  # type: ignore
             import numpy as np  # type: ignore
-            rgb = img.convert("RGB")
+            rgb = img if getattr(img, "mode", None) == "RGB" else img.convert("RGB")
             arr = np.asarray(rgb)
             bgr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
             qr = cv2.QRCodeDetector()
@@ -1461,6 +1513,12 @@ def decode_image_barcodes(img: Any) -> List[Tuple[str, str]]:
                         add_hit(b_type or "BARCODE", val)
         except Exception:
             pass
+        finally:
+            if rgb is not None and rgb is not img:
+                try:
+                    rgb.close()
+                except Exception:
+                    pass
     return hits
 
 
@@ -1554,10 +1612,10 @@ def scan_pdf_barcodes(path: Path, max_pages: int = 2) -> List[str]:
                     pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
                     im = None
                     try:
-                        im = _open_image_quiet(io.BytesIO(pix.tobytes("png")))
+                        im = _pixmap_to_pil(pix)
+                        del pix
                         collect(im)
                     finally:
-                        del pix
                         if im is not None:
                             try:
                                 im.close()
@@ -1647,8 +1705,9 @@ def extract(path: Path, max_pages: int = 0, ocr_enabled: bool = True,
             try:
                 logo_text = ocr_header_logo(path, ocr_language)
                 if logo_text:
+                    norm = normalize(res.text)
                     new_lines = [ln for ln in logo_text.splitlines()
-                                 if normalize(ln) and normalize(ln) not in normalize(res.text)]
+                                 if normalize(ln) and normalize(ln) not in norm]
                     if new_lines:
                         # Först i texten - brevhuvudet ska väga tyngst
                         res.text = "\n".join(new_lines) + "\n" + res.text
@@ -2238,7 +2297,8 @@ _STRONG_RECIPIENT = (
 )
 
 
-def _recipient_zone(text: str) -> str:
+def _recipient_zone(text: str, *, _lines: Optional[List[str]] = None,
+                    _norm_lines: Optional[List[str]] = None) -> str:
     """Texten från mottagarblockets början och 8 rader framåt.
 
     Blocket börjar vid den första *starka* markören, eller vid en svagare
@@ -2246,17 +2306,22 @@ def _recipient_zone(text: str) -> str:
     avsändarens kontaktrad som mottagarblock, och då nedvärderas
     leverantörens egna uppgifter till en tredjedel.
     """
-    lines = text.splitlines()
+    lines = _lines if _lines is not None else text.splitlines()
+    norm_lines = _norm_lines
     reserv = -1
     for i, line in enumerate(lines):
-        low = normalize(line)
+        low = norm_lines[i] if norm_lines is not None else normalize(line)
         if not low:
             continue
         if any(low.startswith(m) or f" {m}" in low for m in _STRONG_RECIPIENT):
+            if norm_lines is not None:
+                return " ".join(p for p in norm_lines[i:i + 8] if p)
             return normalize("\n".join(lines[i:i + 8]))
         if reserv < 0 and any(low.startswith(m) for m in _RECIPIENT_MARKERS):
             reserv = i
     if reserv >= 0:
+        if norm_lines is not None:
+            return " ".join(p for p in norm_lines[reserv:reserv + 8] if p)
         return normalize("\n".join(lines[reserv:reserv + 8]))
     return ""
 

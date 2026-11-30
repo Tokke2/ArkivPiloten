@@ -626,6 +626,7 @@ class Theme:
         self.dark = dark
         self.contrast = contrast
         self._micro_icon_refs: list = []
+        self._micro_icon_cache: dict = {}
         try:
             self.text_scale = max(1.0, min(1.5, float(text_scale)))
         except (TypeError, ValueError):
@@ -708,16 +709,28 @@ class Theme:
             from PIL import ImageTk
         except Exception:
             return None
+        scaled = max(12, min(48, int(self.px(size))))
+        fg, bg = _tone_colors(self.c, tone, inverted)
+        cache_key = (str(kind), scaled, fg, bg)
+        cached = self._micro_icon_cache.get(cache_key)
+        if cached is not None:
+            return cached
         image = micro_icon_image(
-            kind, self.c, size=self.px(size), tone=tone, inverted=inverted)
+            kind, self.c, size=scaled, tone=tone, inverted=inverted)
         if image is None:
             return None
         try:
             photo = ImageTk.PhotoImage(image, master=self.root)
+            self._micro_icon_cache[cache_key] = photo
             self._micro_icon_refs.append(photo)
             return photo
         except Exception:
             return None
+        finally:
+            try:
+                image.close()
+            except Exception:
+                pass
 
     def _apply_navigation_icons(self) -> None:
         """Sätt temafärgade, skalbara ikoner på huvudfönstrets flikar."""
@@ -742,9 +755,15 @@ class Theme:
                             image = navigation_icon_image(
                                 kind, self.c, size=icon_size)
                             if image is not None:
-                                photo = ImageTk.PhotoImage(image, master=self.root)
-                                widget.tab(tab, image=photo, compound="left")
-                                refs.append(photo)
+                                try:
+                                    photo = ImageTk.PhotoImage(image, master=self.root)
+                                    widget.tab(tab, image=photo, compound="left")
+                                    refs.append(photo)
+                                finally:
+                                    try:
+                                        image.close()
+                                    except Exception:
+                                        pass
                 for child in widget.winfo_children():
                     visit(child)
             except Exception:
