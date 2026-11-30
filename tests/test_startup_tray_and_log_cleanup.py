@@ -671,3 +671,108 @@ def test_purge_archived_logs_deletes_older_than_7_days_and_keeps_recent(
     assert fel_samlat.is_file()
     assert felkoder.is_file()
 
+
+def test_daily_log_system_keeps_three_active_files_and_auto_clears_resolved(
+        tmp_path, monkeypatch):
+    import datetime as _dt
+    logs = tmp_path / "logs"
+    logs.mkdir(parents=True)
+    monkeypatch.setattr(D._State, "seen", {}, raising=False)
+    monkeypatch.setattr(S, "session_dir", lambda: logs)
+    monkeypatch.setattr(S, "config_dir", lambda: tmp_path)
+    monkeypatch.setattr(S, "migrate_legacy_logs", lambda: None)
+
+    try:
+        p1 = S.start_session(["first run"])
+        assert p1 is not None
+        sid1 = S.SESSION_ID
+        S.session_log("motor", "ValueError: transient failure", level="err")
+        S.close_session()
+
+        # Second startup on the same day must append to the exact same daily file.
+        p2 = S.start_session(["second run"])
+        assert p2 == p1
+        sid2 = S.SESSION_ID
+        assert sid2 != sid1
+        S.close_session()
+
+        # Visible active logs outside logs/arkiv/ must total exactly 3 files.
+        active = sorted(
+            p.relative_to(logs).as_posix()
+            for p in logs.rglob("*")
+            if p.is_file() and "arkiv" not in p.relative_to(logs).parts
+            and not p.name.startswith(".")
+        )
+        today = _dt.date.today()
+        assert active == sorted([
+            f"{today:%Y-%m}/app_{today:%Y%m%d}.log",
+            "fel-samlat.log",
+            "felkoder.log",
+        ])
+        combined_text = p1.read_text(encoding="utf-8")
+        assert sid1 in combined_text and sid2 in combined_text
+
+        # Resolving the error auto-removes it from fel-samlat.log and felkoder.log.
+        code = S._error_fingerprint("ValueError: transient failure", "")
+        assert S.mark_error_code_resolved(code, "fixed") is True
+        assert "transient failure" not in (logs / "fel-samlat.log").read_text(
+            encoding="utf-8")
+        assert "[ÖPPEN]" not in (logs / "felkoder.log").read_text(encoding="utf-8")
+
+        # Midnight rollover switches open daily file and lets archive_old_logs(1)
+        # compress yesterday's file cleanly.
+        yesterday = today - _dt.timedelta(days=1)
+        y_path = logs / f"{yesterday:%Y-%m}" / f"app_{yesterday:%Y%m%d}.log"
+        y_path.parent.mkdir(parents=True, exist_ok=True)
+        y_path.write_text("yesterday line\n", encoding="utf-8")
+        ts = _dt.datetime.combine(yesterday, _dt.time(23, 59)).timestamp()
+        os.utime(y_path, (ts, ts))
+
+        with S._SESSION_LOCK:
+            S._SESSION_PATH = y_path
+            S._SESSION_BASE = y_path
+            S._SESSION_FH = open(y_path, "a", encoding="utf-8")
+            S._LAST_LOG_ARCHIVE_DATE = yesterday
+        S._archive_logs_on_new_day(today)
+        assert not y_path.exists()
+        assert (logs / "arkiv" / f"{yesterday:%Y}" / f"{yesterday:%m}"
+                / f"app_{yesterday:%Y%m%d}.log.gz").is_file()
+        assert S._SESSION_PATH == logs / f"{today:%Y-%m}" / f"app_{today:%Y%m%d}.log"
+    finally:
+        S.close_session()
+
+
+def test_install_excepthooks_routes_into_three_daily_files_without_errors_log(
+        tmp_path, monkeypatch):
+    import sys as _sys
+    logs = tmp_path / "logs"
+    logs.mkdir(parents=True)
+    monkeypatch.setattr(D._State, "seen", {}, raising=False)
+    monkeypatch.setattr(S, "session_dir", lambda: logs)
+    monkeypatch.setattr(S, "config_dir", lambda: tmp_path)
+    monkeypatch.setattr(S, "migrate_legacy_logs", lambda: None)
+    monkeypatch.setattr(S, "_OLD_EXCEPTHOOK", None, raising=False)
+    orig_hook = _sys.excepthook
+    orig_thook = getattr(S.threading, "excepthook", None)
+
+    try:
+        assert S.start_session() is not None
+        S.install_excepthooks()
+        try:
+            raise RuntimeError("boom without 4th file")
+        except RuntimeError:
+            _sys.excepthook(*_sys.exc_info())
+        active = [
+            p for p in logs.rglob("*")
+            if p.is_file() and "arkiv" not in p.relative_to(logs).parts
+            and not p.name.startswith(".")
+        ]
+        assert len(active) == 3
+        assert not any(p.name == "errors.log" for p in active)
+        assert "boom without 4th file" in (logs / "fel-samlat.log").read_text(
+            encoding="utf-8")
+    finally:
+        _sys.excepthook = orig_hook
+        if orig_thook is not None:
+            S.threading.excepthook = orig_thook
+        S.close_session()

@@ -32,6 +32,7 @@ import io
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -379,9 +380,32 @@ def _download_release(url_base: str, tag: str) -> Tuple[bytes, str, str]:
     return zip_bytes, tag, "release-fil"
 
 
+def _launch_app(root: Path) -> bool:
+    """Starta ArkivPiloten konsolfri efter uppdatering om huvudfil finns."""
+    target = root / ("pdfsorter.pyw" if os.name == "nt" else "pdfsorter.py")
+    if not target.is_file():
+        target = root / "pdfsorter.py"
+    if not target.is_file():
+        return False
+    exe = sys.executable or "python"
+    if os.name == "nt" and Path(exe).name.lower() == "python.exe":
+        cand = Path(exe).with_name("pythonw.exe")
+        if cand.is_file():
+            exe = str(cand)
+    kw = {"cwd": str(root)}
+    if os.name == "nt":
+        cf = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        cf |= getattr(subprocess, "DETACHED_PROCESS", 0)
+        if cf:
+            kw["creationflags"] = cf
+    subprocess.Popen([exe, str(target), "--restart-after-update"], **kw)
+    return True
+
+
 def run(root: Optional[Path], dry_run: bool = False,
         url_base: str = URL_BASE, force: bool = False,
-        backup_dir: bool = True, tag: Optional[str] = None) -> int:
+        backup_dir: bool = True, tag: Optional[str] = None,
+        launch: bool = False) -> int:
     """Hela flödet. Returnerar processens slutkod."""
     if root is None or not looks_like_app(root):
         _log("Hittar ingen ArkivPiloten-mapp (pdfsorter.py + "
@@ -484,8 +508,11 @@ def run(root: Optional[Path], dry_run: bool = False,
         _log("")
         _log(f"Klart - ArkivPiloten är nu {ny} och uppdaterar sig själv "
              "via GitHub Releases från och med nu.")
-        _log("Starta appen igen. Eventuella extra Python-paket installeras "
-             "vid start om de behövs.")
+        if launch and _launch_app(root):
+            _log("ArkivPiloten har startats automatiskt i bakgrunden.")
+        else:
+            _log("Starta appen igen. Eventuella extra Python-paket installeras "
+                 "vid start om de behövs.")
         return 0
 
 
@@ -503,11 +530,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--tag", default=None, help=argparse.SUPPRESS)
     p.add_argument("--no-backup", action="store_true",
                    help="hoppa över backup (inte rekommenderat)")
+    p.add_argument("--launch", action="store_true",
+                   help="starta om ArkivPiloten automatiskt efter uppdateringen")
     args = p.parse_args(argv)
     try:
         return run(find_root(args.root), dry_run=args.dry_run,
                    url_base=args.url_base, force=args.force,
-                   backup_dir=not args.no_backup, tag=args.tag)
+                   backup_dir=not args.no_backup, tag=args.tag,
+                   launch=args.launch)
     except Exception as exc:
         _log(f"Fel: {type(exc).__name__}: {exc}")
         _log("Ingen fil ändrades. Appmappen är orörd.")

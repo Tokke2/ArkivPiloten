@@ -2779,15 +2779,15 @@ def _month_log_path(name: str) -> Path:
 
 
 # --------------------------------------------------------------------------
-# Sessionslogg: logga ALLT till en egen log-mapp (ANVÄNDARORDER 2026-09-07)
+# Dagligt loggsystem: totalt 3 aktiva filer per dag (app, fel-samlat, felkoder)
 # --------------------------------------------------------------------------
-# Varje körning får en egen loggfil i logs/<ÅÅÅÅ-MM>/:
-#     app_<datum>_<tid>_<session>.log
-# Dit skrivs allt: starter, inställningar, varje knapptryck, varför
-# fönstret visas eller inte visas, varje matchningsbeslut med poäng och
-# zoner, flyttar, fel och avslut. Tanken är att användaren ska kunna
-# kopiera filens innehåll och klistra in det i en felanmälan - och att
-# den som läser direkt ska se vad som hände och varför.
+# Dagens körningar skriver gemensamt till:
+#     logs/<ÅÅÅÅ-MM>/app_<ÅÅÅÅMMDD>.log   (alla körningar/omstarter samma dag)
+#     logs/fel-samlat.log                 (alla ej åtgärdade fel; auto-rensas)
+#     logs/felkoder.log                   (öppna felkoder + status; auto-rensas)
+# Gårdagens och äldre loggar komprimeras till logs/arkiv/<ÅÅÅÅ>/<MM>/ och
+# raderas automatiskt efter 7 dagar. Tanken är full felsökningshistorik utan
+# att loggmappen någonsin svämmar över.
 
 import uuid as _uuid
 from datetime import date as _date
@@ -3262,7 +3262,7 @@ def archive_old_logs(days: int = 1) -> int:
                 try:
                     if _SESSION_PATH is not None and fil.resolve() == _SESSION_PATH.resolve():
                         continue
-                    match = re.match(r"app_(\d{8})_", fil.name)
+                    match = re.match(r"app_(\d{8})(?:_|\.)", fil.name)
                     if match:
                         try:
                             loggdatum = _dt.strptime(match.group(1), "%Y%m%d").date()
@@ -3325,30 +3325,62 @@ def migrate_legacy_logs() -> None:
                         "warn")
 
 
-def start_session(banner_lines: Optional[List[str]] = None) -> Optional[Path]:
-    """Öppna körningens loggfil och skriv startbanderollen.
+def _open_daily_session_file(stamp: _dt) -> Optional[Path]:
+    """Öppna dagens enda samlade sessionslogg: logs/<ÅÅÅÅ-MM>/app_<ÅÅÅÅMMDD>.log.
 
-    Returnerar sökvägen (None om filen inte kan öppnas - loggning får
-    aldrig sänka appen). Varje efterföljande session_log() hamnar i filen.
-    Avslutar med samma hushållning som alltid: poster för redan åtgärdade
-    felkoder rensas bort automatiskt.
+    Alla starter och omstarter samma kalenderdag skriver till samma fil
+    så att dagens synliga loggar hålls till totalt 3 filer
+    (dagens app-logg, fel-samlat.log och felkoder.log). Vid >8 MB fortsätter
+    skrivning i nästa _delN-fil utan att skriva över tidigare delar.
     """
-    global SESSION_ID, _SESSION_FH, _SESSION_PATH, _SESSION_PART, _SESSION_BASE
-    global _LAST_LOG_ARCHIVE_DATE
-    SESSION_ID = _uuid.uuid4().hex[:12]
-    stamp = _dt.now()
+    global _SESSION_FH, _SESSION_PATH, _SESSION_PART, _SESSION_BASE
     month = session_dir() / stamp.strftime("%Y-%m")
-    base = f"app_{stamp.strftime('%Y%m%d_%H%M%S')}_{SESSION_ID}.log"
+    day_tag = stamp.strftime("%Y%m%d")
+    base_path = month / f"app_{day_tag}.log"
+    part = 1
+    target = base_path
     try:
         month.mkdir(parents=True, exist_ok=True)
-        path = month / base
-        fh = open(path, "a", encoding="utf-8", buffering=1)
+        if base_path.exists() and base_path.stat().st_size >= _SESSION_MAX_BYTES:
+            max_part = 1
+            for cand in month.glob(f"app_{day_tag}_del*.log"):
+                m = re.fullmatch(rf"app_{day_tag}_del(\d+)\.log", cand.name)
+                if m:
+                    max_part = max(max_part, int(m.group(1)))
+            if max_part > 1:
+                part = max_part
+                target = month / f"app_{day_tag}_del{part}.log"
+        fh = open(target, "a", encoding="utf-8", buffering=1)
     except OSError:
         return None
     with _SESSION_LOCK:
-        _SESSION_FH, _SESSION_PATH, _SESSION_PART = fh, path, 1
-        _SESSION_BASE = path
+        _SESSION_FH, _SESSION_PATH, _SESSION_PART = fh, target, part
+        _SESSION_BASE = base_path
+    return target
+
+
+def start_session(banner_lines: Optional[List[str]] = None) -> Optional[Path]:
+    """Öppna dagens samlade loggfil och skriv startbanderollen.
+
+    Returnerar sökvägen (None om filen inte kan öppnas - loggning får
+    aldrig sänka appen). Varje efterföljande session_log() hamnar i filen.
+    Dagens loggar hålls till 3 filer totalt: dagens app_<ÅÅÅÅMMDD>.log,
+    fel-samlat.log och felkoder.log.
+    """
+    global SESSION_ID, _LAST_LOG_ARCHIVE_DATE
+    SESSION_ID = _uuid.uuid4().hex[:12]
+    stamp = _dt.now()
+    path = _open_daily_session_file(stamp)
+    if path is None:
+        return None
     _LAST_LOG_ARCHIVE_DATE = stamp.date()
+    for err_name in sorted(_KEEP_VISIBLE_LOG_ROOT):
+        try:
+            err_file = session_dir() / err_name
+            err_file.parent.mkdir(parents=True, exist_ok=True)
+            err_file.touch(exist_ok=True)
+        except OSError:
+            pass
     migrate_legacy_logs()          # engångsflytt av äldre kraschlogg
     archive_old_logs(1)            # gårdagens + äldre sessionsloggar -> arkiv
     purge_archived_logs(7)         # ta bort arkivloggar äldre än 7 dagar
@@ -3412,13 +3444,31 @@ def close_session() -> None:
 
 
 def _archive_logs_on_new_day(today: Optional[_date] = None) -> None:
-    """Arkivera gårdagens färdiga sessioner en gång per ny kalenderdag."""
-    global _LAST_LOG_ARCHIVE_DATE
+    """Växla sessionslogg vid dygnsskifte, arkivera gårdagens loggar och rensa >= 7 d."""
+    global _LAST_LOG_ARCHIVE_DATE, _SESSION_FH, _SESSION_PATH
     current = today or _dt.now().date()
     with _LOG_ARCHIVE_LOCK:
         if _LAST_LOG_ARCHIVE_DATE == current:
             return
         _LAST_LOG_ARCHIVE_DATE = current
+    with _SESSION_LOCK:
+        cur_path = _SESSION_PATH
+        if _SESSION_FH is not None and cur_path is not None:
+            m = re.match(r"app_(\d{8})(?:_|\.)", cur_path.name)
+            opened_day: Optional[_date] = None
+            if m:
+                try:
+                    opened_day = _dt.strptime(m.group(1), "%Y%m%d").date()
+                except ValueError:
+                    opened_day = None
+            if opened_day is None or opened_day != current:
+                old_fh = _SESSION_FH
+                _SESSION_FH, _SESSION_PATH = None, None
+                try:
+                    old_fh.close()
+                except Exception:
+                    pass
+                _open_daily_session_file(_dt.combine(current, _dt.now().time()))
     archive_old_logs(1)
     purge_archived_logs(7)
 
@@ -4032,7 +4082,7 @@ def install_excepthooks() -> None:
         text = "".join(traceback.format_exception(exc_type, exc, tb))
         session_log("oväntat", "Ohanderat undantag (huvudspåret):\n"
                     + text.rstrip(), level="err")
-        _write_errors_log(text)
+        _write_errors_log(text, already_logged=True)
         if _diag is not None:
             # logg=False: raden ovan har redan skrivits till sessionsloggen.
             _diag.note("oväntat", f"{exc_type.__name__}: {exc}",
@@ -4049,7 +4099,7 @@ def install_excepthooks() -> None:
         session_log("oväntat",
                     f"Ohanderat undantag i tråd {args.thread.name if args.thread else '?'}:\n"
                     + text.rstrip(), level="err")
-        _write_errors_log(text)
+        _write_errors_log(text, already_logged=True)
         if _diag is not None:
             _diag.note(f"tråd:{getattr(args.thread, 'name', '?')}",
                        f"{getattr(args, 'exc_type', type(args.exc_value)).__name__}: "
@@ -4064,13 +4114,18 @@ def install_excepthooks() -> None:
     sys.excepthook = _hook
 
 
-def _write_errors_log(text: str) -> None:
-    """Månadens errors.log - samlar alla ohanterade fel (REQ-N1)."""
+def _write_errors_log(text: str, *, already_logged: bool = False) -> None:
+    """Skriv ohanterat fel till samlade felloggen utan extra 4:e loggfil."""
+    if already_logged:
+        return
     try:
-        target = _month_log_path("errors")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with open(target, "a", encoding="utf-8") as fh:
-            fh.write(f"\n===== {now_iso()} (session {SESSION_ID or '?'}) =====\n{text}")
+        nu = _dt.now()
+        ts = nu.strftime("%H:%M:%S.") + f"{nu.microsecond // 1000:03d}"
+        lines = str(text or "Ohanderat undantag").strip().splitlines() or [
+            "Ohanderat undantag"
+        ]
+        with _SESSION_LOCK:
+            _append_consolidated_error(ts, "oväntat".ljust(10), lines)
     except Exception:
         pass
 

@@ -947,3 +947,52 @@ def test_daily_midnight_auto_update_schedule_and_settings(tmp_path, monkeypatch)
     assert "var_upd_midnight" in ast.unparse(_metod("_build_sort_tab"))
     collect_src = ast.unparse(_metod("_collect_settings"))
     assert "update_midnight_check" in collect_src and "var_upd_midnight" in collect_src
+
+
+def test_manual_and_countdown_update_restarts_bypass_quiet_window(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("PDFSORTER_HOME", str(tmp_path / "data"))
+    monkeypatch.setattr(P, "in_silent_restart_window", lambda s, now=None: False)
+
+    # 1. Manual update with silent_restart=True restarts immediately outside window
+    app = _tyst_uppdatering(monkeypatch, _Sken())
+    app.settings["silent_restart"] = True
+    app.settings["silent_restart_window_enabled"] = True
+    app.messagebox.askyesno = lambda *_a, **_k: True
+    app._update_prompt(_info_med_ny_version(), manual=True)
+    assert app.omstarter == [False]
+    assert app._omstart_vantar is False
+
+    # 2. Countdown completion consumes _skip_restart_window_once and restarts even
+    #    outside the quiet window.
+    class _TTK:
+        @staticmethod
+        def Frame(*args, **kwargs):
+            return _FakeWidget(*args, **kwargs)
+
+        @staticmethod
+        def Label(*args, **kwargs):
+            return _FakeWidget(*args, **kwargs)
+
+        @staticmethod
+        def Button(*args, **kwargs):
+            return _FakeWidget(*args, **kwargs)
+
+    class _TK:
+        @staticmethod
+        def Toplevel(*args, **kwargs):
+            return _FakeWidget(*args, **kwargs)
+
+    monkeypatch.setattr(P, "brand_window", lambda *_a, **_k: None)
+    app2 = _Sken()
+    app2.root = _QueuedRoot()
+    app2.tk = _TK
+    app2.ttk = _TTK
+    app2.settings["silent_restart"] = False
+    app2.settings["silent_restart_window_enabled"] = True
+    app2._restart_app = lambda tyst=False: app2.omstarter.append(tyst) or True
+    P.App._visa_omstart_nedrakning(app2)
+    for _ in range(10):
+        app2.root.run_next()
+    assert app2.omstarter == [True]
+    assert app2._omstart_vantar is False

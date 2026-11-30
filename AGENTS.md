@@ -25,6 +25,8 @@ Detta dokument sammanfattar projektets stående regler (anpassade efter ArkivPil
 
 - **Autouppdatering kl. 00:00 varje dag om det finns en uppdatering:**
   - Versionsvakten (`uppdaterings_dags(..., midnight_daily=True)` med `update_midnight_check: True` som standard i `DEFAULT_SETTINGS`) kontrollerar GitHub Releases **kl. 00:00 varje dag** (utöver intervallkontrollen) och laddar ned, verifierar och installerar automatiskt om en ny version eller ändrad release-fil i manifestet finns.
+- **Automatisk omstart och återstart efter alla uppdateringar (hård regel):**
+  - Efter **alla** slutförda uppdateringar (både tysta och manuella samt återställning från säkerhetskopia) startar appen om automatiskt (direkt eller via 10 s icke-avbrytbar nedräkning), startar den nya processen konsolfritt (`--restart-after-update`) och återupptar pågående bevakning (`--resume-watch`).
 - **Uppdatera alltid GitHub-releasen vid varje kodändring + markera som `Latest` (hård regel):**
   - `.github/workflows/release.yml` körs vid varje kodpush till den aktiva grenen, bygger färskt paket via `python tools/build_release.py --out dist`, flyttar/skapar taggen `v$VERSION` till `$GITHUB_SHA`, laddar upp alla release-filer med `--clobber`, bäddar in `dist/BUILD-MANIFEST.json` i release-texten och kör alltid:
     ```bash
@@ -60,9 +62,15 @@ Detta dokument sammanfattar projektets stående regler (anpassade efter ArkivPil
 
 ## 4. Loggning, startbeteende, UI, minne och säkerhet
 
-- **Loggarkivering (7 dagar) & aktiv fellogg:**
-  - Gårdagens app-loggar arkiveras automatiskt och arkiverade loggar äldre än 7 dagar raderas automatiskt (`archive_old_logs()`, `purge_archived_logs(7)`).
-  - Det ska finnas en komplett app-logg (`app_*.log`) samt komplett aktiv fellogg (`fel-samlat.log` + `felkoder.log`) med alla aktiva fel; när ett fel åtgärdats rensas det bort ur felloggen (`mark_error_code_resolved()` + `purge_resolved_error_codes()`, automatiskt vid hälsokoll samt manuellt via GUI/CLI).
+- **Avancerat dagligt loggsystem (totalt 3 aktiva loggfiler per dag, 7 dagars arkiv):**
+  - Dagens aktiva loggning består alltid av totalt **3 filer**:
+    1. `logs/<ÅÅÅÅ-MM>/app_<ÅÅÅÅMMDD>.log` — dagens enda samlade app- och sessionslogg (alla starter/omstarter samma kalenderdag skriver till samma fil och växlar automatiskt vid midnatt).
+    2. `logs/fel-samlat.log` — den samlade felloggen med alla ej åtgärdade fel.
+    3. `logs/felkoder.log` — aktiva felkoder och status.
+  - Gårdagens och äldre loggar arkiveras automatiskt vid start och vid dygnsskifte till `logs/arkiv/<ÅÅÅÅ>/<MM>/` och raderas automatiskt efter **7 dagar** (`archive_old_logs(1)`, `purge_archived_logs(7)`).
+  - När ett fel åtgärdats rensas dess poster automatiskt bort från `fel-samlat.log` och `felkoder.log` (`mark_error_code_resolved()`, `purge_resolved_error_codes()`, `auto_resolve_on_build_change()`, `auto_resolve_stale_error_codes()`).
+- **Inga tysta beroende- eller gränssnittsbrott:**
+  - `pdfsorter_system.py` och `pdfsorter_theme.py` förblir valfria vid körning, publika funktioner/testkontrakt bryts aldrig tyst, UI-layout kontrolleras mot överlappande gridceller samt fullt SV/EN-stöd (`_UI_EN`), och uppdaterings-/logikändringar testas lokalt innan de förklaras klara.
 - **Konsolfri drift & minimerad start:**
   - Inget terminalfönster får visas varken vid start (`pdfsorter.pyw`) eller vid bakgrundsskanning/OCR (`CREATE_NO_WINDOW`).
   - Appen startar alltid minimerad till systemfältet (med taskbar-reserv).

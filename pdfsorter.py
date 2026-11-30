@@ -17477,7 +17477,7 @@ class App:
                     self._h("uppdatering",
                             "Uppdateringen är klar; appen startar om automatiskt "
                             "med den nya versionen.", "ok")
-                    self._planera_omstart(tyst=True)
+                    self._planera_omstart(tyst=not manual)
                 else:
                     self._h("uppdatering",
                             "Uppdateringen är klar; appen startar om automatiskt "
@@ -17750,6 +17750,7 @@ class App:
 
         def restart_now() -> None:
             close_dialog()
+            self._skip_restart_window_once = True
             self._planera_omstart(tyst=True)
 
         ttk.Button(actions,
@@ -17797,6 +17798,7 @@ class App:
                 ready, reason = self._kan_starta_om(tyst=False)
                 if ready:
                     close_dialog()
+                    self._skip_restart_window_once = True
                     self._planera_omstart(tyst=True)
                     return
                 show_waiting(reason)
@@ -17806,6 +17808,7 @@ class App:
                 self.root.after(1000, tick)
             except Exception:
                 close_dialog()
+                self._skip_restart_window_once = True
                 self._planera_omstart(tyst=True)
 
         show_countdown()
@@ -17813,6 +17816,7 @@ class App:
             self.root.after(1000, tick)
         except Exception:
             close_dialog()
+            self._skip_restart_window_once = True
             self._planera_omstart(tyst=True)
 
     def _kan_starta_om(self, *, tyst: bool = True) -> Tuple[bool, str]:
@@ -17825,7 +17829,10 @@ class App:
             return False, "en omskanning pågår"
         if self._review_is_open():
             return False, "granskningsrutan är öppen"
-        if tyst and not in_silent_restart_window(getattr(self, "settings", {})):
+        skip_window = bool(getattr(self, "_skip_restart_window_once", False))
+        if skip_window:
+            self._skip_restart_window_once = False
+        elif tyst and not in_silent_restart_window(getattr(self, "settings", {})):
             s = self.settings
             sh, sm = _parse_hhmm(s.get("silent_restart_window_start", "23:00"), (23, 0))
             eh, em = _parse_hhmm(s.get("silent_restart_window_end", "05:00"), (5, 0))
@@ -19268,6 +19275,10 @@ def build_diagnostics() -> str:
             pass
 
     _svans(session_path() or latest_session_log(), 150, "Sessionslogg")
+    try:
+        _svans(session_dir() / "fel-samlat.log", 50, "fel-samlat.log")
+    except Exception:
+        pass
     try:
         import pdfsorter_system as _s
         _svans(_s._month_log_path("errors"), 50, "errors.log")
