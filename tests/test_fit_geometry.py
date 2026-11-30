@@ -137,3 +137,112 @@ def test_map_event_never_maximizes_when_withdrawn_or_startup_locked():
     window2._startup_minimized_lock = True
     window2.idle_callback()
     assert window2.state_request is None
+
+
+def test_fit_geometry_respects_monitor_work_area_and_frame_chrome(monkeypatch):
+    class _LiveLikeWindow(_Window):
+        def __init__(self):
+            super().__init__(3840, 1080)
+            self.tk = object()
+
+        def after_idle(self, _cb):
+            pass
+
+    # Monitor 2 on right: 1920x1032 work area (taskbar takes bottom 48px), 16x44 chrome.
+    monkeypatch.setattr(P, "_monitor_work_area",
+                        lambda _w: (1920, 0, 1920, 1032, 16, 44))
+    w = _LiveLikeWindow()
+    P._fit_geometry(w, 1440, 960, 760, 600)
+    match = re.fullmatch(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)", w.request)
+    assert match
+    width, height, x, y = map(int, match.groups())
+    assert x >= 1920
+    assert x + width + 16 <= 3840
+    assert y >= 0
+    assert y + height + 44 <= 1032
+
+    # Monitor 2 on left with negative coordinates (-1920..0), small 720p work height.
+    monkeypatch.setattr(P, "_monitor_work_area",
+                        lambda _w: (-1920, 0, 1280, 672, 16, 44))
+    w_left = _LiveLikeWindow()
+    P._fit_geometry(w_left, 1440, 960, 760, 600)
+    match2 = re.fullmatch(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)", w_left.request)
+    assert match2
+    width2, height2, x2, y2 = map(int, match2.groups())
+    assert x2 >= -1920
+    assert x2 + width2 + 16 <= -1920 + 1280
+    assert y2 >= 0
+    assert y2 + height2 + 44 <= 672
+
+
+def test_clamp_real_window_after_layout_stays_above_taskbar(monkeypatch):
+    class _MappedWin:
+        def __init__(self):
+            self.tk = object()
+            self.geom = None
+            self.min_sz = (400, 300)
+            self.max_sz = (1800, 1000)
+
+        def winfo_exists(self):
+            return 1
+
+        def state(self):
+            return "normal"
+
+        def update_idletasks(self):
+            pass
+
+        def winfo_width(self):
+            return 560
+
+        def winfo_height(self):
+            return 270
+
+        def winfo_reqwidth(self):
+            return 580
+
+        def winfo_reqheight(self):
+            return 340
+
+        def winfo_x(self):
+            return 2200
+
+        def winfo_y(self):
+            return 780  # too close to bottom of 1032 work area
+
+        def winfo_rootx(self):
+            return 2208
+
+        def winfo_rooty(self):
+            return 812  # top chrome = 32px
+
+        def minsize(self, w=None, h=None):
+            if w is None:
+                return self.min_sz
+            self.min_sz = (w, h)
+
+        def maxsize(self, w, h):
+            self.max_sz = (w, h)
+
+        def geometry(self, val):
+            self.geom = val
+
+    monkeypatch.setattr(P, "_monitor_work_area",
+                        lambda _w: (1920, 0, 1920, 1032, 16, 44))
+    win = _MappedWin()
+    P._clamp_real_window_after_layout(win)
+    match = re.fullmatch(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)", win.geom)
+    assert match
+    width, height, x, y = map(int, match.groups())
+    assert width == 580 and height == 340
+    assert x >= 1920 and y >= 0
+    # Outer bottom (y + height + 40px actual chrome) must stay strictly <= 1032!
+    assert y + height + 40 <= 1032
+
+
+def test_maximize_window_uses_monitor_work_area_on_fallback(monkeypatch):
+    window = _MaximizableWindow(1920, 1080, support_zoomed=False)
+    monkeypatch.setattr(P, "_monitor_work_area",
+                        lambda _w: (1920, 0, 1920, 1032, 16, 44))
+    assert P._maximize_window(window)
+    assert window.request == "1904x988+1920+0"

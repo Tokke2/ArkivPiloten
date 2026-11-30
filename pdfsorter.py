@@ -5258,17 +5258,171 @@ def _sibling_year_subfolder_choices(root: Optional[Path],
     return own + sorted(extra, key=str.casefold)
 
 
+def _monitor_work_area(win) -> Optional[Tuple[int, int, int, int, int, int]]:
+    """Return (work_x, work_y, work_w, work_h, frame_w, frame_h) for a live Tk window.
+
+    Uses the OS work area (excluding taskbar/dock) on the monitor hosting the
+    parent window or cursor so windows never open off-screen or underneath the
+    taskbar across single- and multi-monitor displays. Returns None for headless
+    test stubs lacking a Tk interpreter.
+    """
+    if win is None or getattr(win, "tk", None) is None:
+        return None
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+
+            class _RECT(ctypes.Structure):
+                _fields_ = [
+                    ("left", wintypes.LONG),
+                    ("top", wintypes.LONG),
+                    ("right", wintypes.LONG),
+                    ("bottom", wintypes.LONG),
+                ]
+
+            class _MONITORINFO(ctypes.Structure):
+                _fields_ = [
+                    ("cbSize", wintypes.DWORD),
+                    ("rcMonitor", _RECT),
+                    ("rcWork", _RECT),
+                    ("dwFlags", wintypes.DWORD),
+                ]
+
+            hmon = None
+            parent = getattr(win, "master", None)
+            if parent is not None and getattr(parent, "tk", None) is not None:
+                try:
+                    if int(parent.winfo_ismapped()) and int(parent.winfo_viewable()):
+                        hmon = user32.MonitorFromWindow(int(parent.winfo_id()), 2)
+                except Exception:
+                    hmon = None
+            if not hmon:
+                try:
+                    if int(win.winfo_ismapped()) and int(win.winfo_viewable()):
+                        hmon = user32.MonitorFromWindow(int(win.winfo_id()), 2)
+                except Exception:
+                    hmon = None
+            if not hmon:
+                try:
+                    pt = wintypes.POINT()
+                    if user32.GetCursorPos(ctypes.byref(pt)):
+                        hmon = user32.MonitorFromPoint(pt, 2)
+                except Exception:
+                    hmon = None
+            if not hmon:
+                try:
+                    hmon = user32.MonitorFromWindow(int(win.winfo_id()), 2)
+                except Exception:
+                    hmon = None
+
+            work_rect = None
+            if hmon:
+                mi = _MONITORINFO()
+                mi.cbSize = ctypes.sizeof(_MONITORINFO)
+                if user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+                    work_rect = mi.rcWork
+            if work_rect is None:
+                rc = _RECT()
+                if user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rc), 0):
+                    work_rect = rc
+
+            if work_rect is not None:
+                wx = int(work_rect.left)
+                wy = int(work_rect.top)
+                ww = int(work_rect.right - work_rect.left)
+                wh = int(work_rect.bottom - work_rect.top)
+                if ww >= 240 and wh >= 200:
+                    try:
+                        cap = int(user32.GetSystemMetrics(4))
+                        cxf = int(user32.GetSystemMetrics(32))
+                        cyf = int(user32.GetSystemMetrics(33))
+                        pad = int(user32.GetSystemMetrics(92))
+                        fw = max(8, min(48, 2 * (cxf + pad)))
+                        fh = max(32, min(110, cap + 2 * (cyf + pad)))
+                    except Exception:
+                        fw, fh = 16, 44
+                    return (wx, wy, ww, wh, fw, fh)
+        except Exception:
+            pass
+
+    try:
+        sw = max(320, int(win.winfo_screenwidth()))
+        sh = max(320, int(win.winfo_screenheight()))
+    except Exception:
+        return None
+    top_pad = 32 if sys.platform == "darwin" else 24
+    bot_pad = 72 if sys.platform == "darwin" else 56
+    ww = max(240, sw)
+    wh = max(200, sh - top_pad - bot_pad)
+    return (0, top_pad, ww, wh, 12, 38)
+
+
+def _clamp_real_window_after_layout(win) -> None:
+    """Adjust a live Tk window after layout so nothing clips past the monitor work area."""
+    if win is None or getattr(win, "tk", None) is None:
+        return
+    try:
+        if not int(win.winfo_exists()):
+            return
+        if str(win.state()) != "normal":
+            return
+    except Exception:
+        return
+    area = _monitor_work_area(win)
+    if area is None:
+        return
+    wx, wy, ww, wh, est_fw, est_fh = area
+    try:
+        win.update_idletasks()
+        cur_w = max(1, int(win.winfo_width()))
+        cur_h = max(1, int(win.winfo_height()))
+        req_w = max(1, int(win.winfo_reqwidth()))
+        req_h = max(1, int(win.winfo_reqheight()))
+        cur_x = int(win.winfo_x())
+        cur_y = int(win.winfo_y())
+        border_x = int(win.winfo_rootx()) - cur_x
+        top_y = int(win.winfo_rooty()) - cur_y
+        fw = (border_x * 2) if 0 <= border_x <= 32 else est_fw
+        fh = (top_y + max(4, border_x)) if (16 <= top_y <= 96 and 0 <= border_x <= 32) else est_fh
+    except Exception:
+        return
+
+    margin_x = min(20, max(4, ww // 80))
+    margin_y = min(20, max(4, wh // 80))
+    avail_w = max(220, ww - fw - margin_x)
+    avail_h = max(180, wh - fh - margin_y)
+    target_w = min(avail_w, max(cur_w, req_w)) if req_w <= avail_w else min(cur_w, avail_w)
+    target_h = min(avail_h, max(cur_h, req_h)) if req_h <= avail_h else min(cur_h, avail_h)
+    try:
+        min_w, min_h = win.minsize()
+        if min_w > avail_w or min_h > avail_h:
+            win.minsize(min(min_w, avail_w), min(min_h, avail_h))
+    except Exception:
+        pass
+    try:
+        win.maxsize(avail_w, avail_h)
+    except Exception:
+        pass
+    x = max(wx, min(cur_x, wx + ww - (target_w + fw)))
+    y = max(wy, min(cur_y, wy + wh - (target_h + fh)))
+    if target_w != cur_w or target_h != cur_h or x != cur_x or y != cur_y:
+        try:
+            win.geometry(f"{target_w}x{target_h}+{x}+{y}")
+            win._fitted_size = (target_w, target_h)
+        except Exception:
+            pass
+
+
 def _fit_geometry(win, want_w: int, want_h: int, min_w: int, min_h: int) -> None:
     """Storleksanpassa och centrera ett fönster inom den synliga skärmen.
 
     Skalar önskade mått mjukt på riktiga HiDPI-skärmar och klipper alltid
     tillgängligt utrymme så att innehåll och knappar ryms på små skärmar.
     """
-    try:
-        sw = max(320, int(win.winfo_screenwidth()))
-        sh = max(320, int(win.winfo_screenheight()))
-    except Exception:
-        sw, sh = max(320, want_w + 80), max(320, want_h + 120)
+    area = _monitor_work_area(win)
     try:
         dpi = float(win.winfo_fpixels("1i"))
     except Exception:
@@ -5278,14 +5432,36 @@ def _fit_geometry(win, want_w: int, want_h: int, min_w: int, min_h: int) -> None
     want_h = max(1, int(round(want_h * scale)))
     min_w = max(1, int(round(min_w * scale)))
     min_h = max(1, int(round(min_h * scale)))
-    margin_x = min(48, max(8, sw // 40))
-    margin_y = min(72, max(8, sh // 30))
-    avail_w = max(1, sw - 2 * margin_x)
-    avail_h = max(1, sh - 2 * margin_y)
-    min_w_fit = min(min_w, avail_w)
-    min_h_fit = min(min_h, avail_h)
-    w = max(min_w_fit, min(want_w, avail_w))
-    h = max(min_h_fit, min(want_h, avail_h))
+
+    if area is not None:
+        wx, wy, ww, wh, fw, fh = area
+        margin_x = min(24, max(6, ww // 60))
+        margin_y = min(24, max(6, wh // 60))
+        avail_w = max(220, ww - fw - margin_x)
+        avail_h = max(180, wh - fh - margin_y)
+        min_w_fit = min(min_w, avail_w)
+        min_h_fit = min(min_h, avail_h)
+        w = max(min_w_fit, min(want_w, avail_w))
+        h = max(min_h_fit, min(want_h, avail_h))
+        x = wx + max(0, (ww - (w + fw)) // 2)
+        y = wy + max(0, (wh - (h + fh)) // 2)
+        sw, sh = ww, wh
+    else:
+        try:
+            sw = max(320, int(win.winfo_screenwidth()))
+            sh = max(320, int(win.winfo_screenheight()))
+        except Exception:
+            sw, sh = max(320, want_w + 80), max(320, want_h + 120)
+        margin_x = min(48, max(8, sw // 40))
+        margin_y = min(72, max(8, sh // 30))
+        avail_w = max(1, sw - 2 * margin_x)
+        avail_h = max(1, sh - 2 * margin_y)
+        min_w_fit = min(min_w, avail_w)
+        min_h_fit = min(min_h, avail_h)
+        w = max(min_w_fit, min(want_w, avail_w))
+        h = max(min_h_fit, min(want_h, avail_h))
+        x = max(0, (sw - w) // 2)
+        y = max(0, (sh - h) // 2)
     try:
         win.minsize(min_w_fit, min_h_fit)
     except Exception:
@@ -5296,9 +5472,25 @@ def _fit_geometry(win, want_w: int, want_h: int, min_w: int, min_h: int) -> None
         win.maxsize(avail_w, avail_h)
     except Exception:
         pass
-    x = max(0, (sw - w) // 2)
-    y = max(0, (sh - h) // 2)
+    try:
+        win._fitted_size = (w, h)
+    except Exception:
+        pass
     win.geometry(f"{w}x{h}+{x}+{y}")
+    if area is not None and not getattr(win, "_post_fit_clamp_scheduled", False):
+        try:
+            win._post_fit_clamp_scheduled = True
+
+            def _after_fit(_w=win):
+                try:
+                    _w._post_fit_clamp_scheduled = False
+                except Exception:
+                    pass
+                _clamp_real_window_after_layout(_w)
+
+            win.after_idle(_after_fit)
+        except Exception:
+            pass
     session_log("fönster", f"Geometri: skärm {sw}x{sh}, fönster {w}x{h}+{x}+{y} "
                 f"(önskat {want_w}x{want_h}, min {min_w_fit}x{min_h_fit})")
 
@@ -5363,6 +5555,14 @@ def _maximize_window(win) -> bool:
     Andra system kan erbjuda ``-zoomed`` eller sakna båda; sista reserven
     placerar fönstret mot skärmens övre vänstra hörn och använder hela ytan.
     """
+    area = _monitor_work_area(win)
+    if area is not None:
+        _wx, _wy, ww, wh, _fw, _fh = area
+        try:
+            win.maxsize(max(ww, int(win.winfo_screenwidth())),
+                        max(wh, int(win.winfo_screenheight())))
+        except Exception:
+            pass
     try:
         win.state("zoomed")
         return True
@@ -5374,9 +5574,13 @@ def _maximize_window(win) -> bool:
     except Exception:
         pass
     try:
-        width = max(320, int(win.winfo_screenwidth()))
-        height = max(320, int(win.winfo_screenheight()))
-        win.geometry(f"{width}x{height}+0+0")
+        if area is not None:
+            wx, wy, ww, wh, fw, fh = area
+            win.geometry(f"{max(320, ww - fw)}x{max(240, wh - fh)}+{wx}+{wy}")
+        else:
+            width = max(320, int(win.winfo_screenwidth()))
+            height = max(320, int(win.winfo_screenheight()))
+            win.geometry(f"{width}x{height}+0+0")
         return True
     except Exception:
         return False
@@ -5892,7 +6096,9 @@ class ReviewDialog:
         # Use most of the available screen for the two-column review layout;
         # _fit_geometry clamps both dimensions on smaller displays.
         _fit_geometry(self.win, 1440, 960, 760, 600)
-        self._preview_max_height = _review_preview_height(self.win.winfo_height())
+        fitted_w, fitted_h = getattr(self.win, "_fitted_size", (1280, 860))
+        self._preview_max_height = _review_preview_height(
+            fitted_h or self.win.winfo_height())
         self.win.columnconfigure(0, weight=1)
         self.win.rowconfigure(0, weight=1)
 
@@ -5936,6 +6142,8 @@ class ReviewDialog:
             # Use the full content width in the stacked fallback, and just
             # the right-hand track in the side-by-side layout.
             width = self._all.winfo_width()
+            if width <= 1:
+                width = max(320, fitted_w - 28)
             if self._review_two_columns:
                 width = width // 2 - 28
             else:
@@ -5961,6 +6169,11 @@ class ReviewDialog:
                 height = max(140, min(440, self.win.winfo_height() - 420))
                 try:
                     keyword_canvas.configure(height=height)
+                except Exception:
+                    pass
+            if hasattr(self, "_relayout_keyword_rows"):
+                try:
+                    self._relayout_keyword_rows()
                 except Exception:
                     pass
             preview_height = _review_preview_height(self.win.winfo_height())
@@ -6334,12 +6547,13 @@ class ReviewDialog:
         ttk.Label(box, text="STÖDORD OCH TRÄFFAR",
                   style="CardHead.TLabel").grid(
                       row=0, column=0, sticky="w", padx=14, pady=(12, 0))
-        ttk.Label(box,
-                  text=("Välj bland upp till 25 förslag. Typ och antal träffar visas "
-                        "bredvid varje ord; stapeln visar relativ relevans. Inget "
-                        "väljs eller sparas automatiskt."),
-                  style="CardMuted.TLabel", wraplength=600, justify="left").grid(
-                      row=1, column=0, sticky="w", padx=14, pady=(2, 4))
+        box_sub = wrapped_label(
+            box,
+            text=("Välj bland upp till 25 förslag. Typ och antal träffar visas "
+                  "bredvid varje ord; stapeln visar relativ relevans. Inget "
+                  "väljs eller sparas automatiskt."),
+            style="CardMuted.TLabel", justify="left")
+        box_sub.grid(row=1, column=0, sticky="w", padx=14, pady=(2, 4))
 
         # Fast höjd på inre listan: den rullar själv, medan resten av
         # fönstret rullas av den yttre canvasen.
@@ -6352,7 +6566,13 @@ class ReviewDialog:
         self.inner.bind("<Configure>",
                         lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         win_id = canvas.create_window((0, 0), window=self.inner, anchor="nw")
-        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win_id, width=e.width))
+
+        def _on_kw_canvas_cfg(event):
+            canvas.itemconfigure(win_id, width=event.width)
+            if hasattr(self, "_relayout_keyword_rows"):
+                self._relayout_keyword_rows(event.width)
+
+        canvas.bind("<Configure>", _on_kw_canvas_cfg)
         canvas.configure(yscrollcommand=scroll.set)
         canvas.grid(row=2, column=0, sticky="nsew", padx=(10, 0),
                     pady=(4, 10))
@@ -6651,7 +6871,8 @@ class ReviewDialog:
 
         # -- knappar (ligger utanför rullytan, alltid synliga) -------------
         btns = ttk.Frame(self.win)
-        btns.grid(row=1, column=0, sticky="ew", padx=14, pady=12)
+        btns.grid(row=1, column=0, columnspan=2, sticky="ew",
+                  padx=14, pady=(6, 8))
         btns.columnconfigure(2, weight=1)
         actions = [
             ttk.Button(btns, text="Förhandsgranska PDF",
@@ -6673,11 +6894,20 @@ class ReviewDialog:
                         "Snabbtangenter: Ctrl+S spara / Ctrl+Enter spara & nästa, "
                         "Ctrl+U osorterat, U skjut upp, R rotera 90°, "
                         "Alt+←/→ byt sida, Esc lämna kvar."),
-            style="CardMuted.TLabel", wraplength=520, justify="left")
+            style="CardMuted.TLabel", wraplength=max(260, fitted_w - 240),
+            justify="left")
 
         self._review_buttons_compact = None
         def layout_review_buttons(_event=None):
-            compact = btns.winfo_width() < 780
+            btns_w = int(btns.winfo_width())
+            if btns_w <= 1:
+                btns_w = max(320, fitted_w - 32)
+            compact = btns_w < 780
+            try:
+                stop_hint.configure(
+                    wraplength=max(180, btns_w - (190 if compact else 220)))
+            except Exception:
+                pass
             if compact == self._review_buttons_compact:
                 return
             self._review_buttons_compact = compact
@@ -6687,24 +6917,22 @@ class ReviewDialog:
                                           columnspan=1, sticky="ew",
                                           padx=4, pady=3)
                 stop_row = 2
-                stop_hint.configure(wraplength=max(180, btns.winfo_width() - 170))
                 self._stop_review_button.grid_configure(
-                    row=stop_row, column=0, columnspan=1, sticky="w",
-                    padx=4, pady=(8, 0))
+                    row=stop_row, column=0, columnspan=1, sticky="nw",
+                    padx=4, pady=(6, 0))
                 stop_hint.grid_configure(row=stop_row, column=1,
-                                         columnspan=2, sticky="w",
-                                         padx=4, pady=(8, 0))
+                                         columnspan=2, sticky="nw",
+                                         padx=4, pady=(6, 0))
             else:
                 for index, button in enumerate(actions):
                     button.grid_configure(row=0, column=index, columnspan=1,
                                           sticky="ew", padx=(0 if index == 0 else 6, 0),
                                           pady=0)
-                stop_hint.configure(wraplength=560)
                 self._stop_review_button.grid_configure(
-                    row=1, column=0, columnspan=1, sticky="w",
-                    padx=0, pady=(10, 0))
+                    row=1, column=0, columnspan=1, sticky="nw",
+                    padx=0, pady=(6, 0))
                 stop_hint.grid_configure(row=1, column=1, columnspan=4,
-                                         sticky="w", padx=8, pady=(10, 0))
+                                         sticky="nw", padx=8, pady=(6, 0))
 
         btns.bind("<Configure>", layout_review_buttons, add="+")
         self.win.after_idle(layout_review_buttons)
@@ -6796,19 +7024,54 @@ class ReviewDialog:
         noun = "träff" if count == 1 else "träffar"
         return f"{cand.label} · {count} {noun}"
 
+    def _relayout_keyword_rows(self, canvas_width: Optional[int] = None) -> None:
+        """Keep keyword labels, notes, and Regel links visible without horizontal clipping."""
+        width = int(canvas_width or 0)
+        if width <= 1 and getattr(self, "_canvas", None) is not None:
+            try:
+                width = int(self._canvas.winfo_width())
+            except Exception:
+                width = 0
+        if width <= 1:
+            fitted_w = int(getattr(self.win, "_fitted_size", (1280, 860))[0] or 1280)
+            width = (fitted_w // 2 - 48) if getattr(
+                self, "_review_two_columns", True) else (fitted_w - 60)
+        width = max(280, width - 8)
+        cb_w = 28
+        bar_w = BAR_WIDTH + 14
+        rule_w = 80 if getattr(self, "_kw_has_rule_btn", False) else 8
+        rest = max(140, width - cb_w - bar_w - rule_w - 34)
+        kw_wrap = max(90, int(rest * 0.44))
+        note_wrap = max(90, rest - kw_wrap)
+        for lbl in getattr(self, "_kw_title_labels", ()):
+            try:
+                lbl.configure(wraplength=kw_wrap)
+            except Exception:
+                pass
+        for lbl in getattr(self, "_kw_note_labels", ()):
+            try:
+                lbl.configure(wraplength=note_wrap)
+            except Exception:
+                pass
+
     def _build_rows(self) -> None:
         ttk, tk = self.ttk, self.tk
         for child in self.inner.winfo_children():
             child.destroy()
         self.vars.clear()
-        self.inner.columnconfigure(1, weight=0, minsize=BAR_WIDTH + 20)
-        self.inner.columnconfigure(2, weight=1)
-        self.inner.columnconfigure(3, weight=0)
+        self._kw_title_labels: List[Any] = []
+        self._kw_note_labels: List[Any] = []
+        self._kw_has_rule_btn = False
+        self.inner.columnconfigure(0, weight=0, minsize=26)
+        self.inner.columnconfigure(1, weight=2)
+        self.inner.columnconfigure(2, weight=0, minsize=BAR_WIDTH + 14)
+        self.inner.columnconfigure(3, weight=3)
+        self.inner.columnconfigure(4, weight=0)
 
         if not self.candidates:
             ttk.Label(self.inner, text="Inga stödord kunde tas fram ur filen.\n"
                                        "Skriv in ett eget stödord eller välj en mapp.",
-                      style="CardMuted.TLabel").grid(row=0, column=0, columnspan=4,
+                      style="CardMuted.TLabel").grid(row=0, column=0, columnspan=5,
                                                  sticky="w", padx=10, pady=10)
             return
 
@@ -6821,10 +7084,17 @@ class ReviewDialog:
             # Appen föreslår men väljer aldrig stödord åt användaren.
             var = tk.BooleanVar(value=False)
             self.vars.append((var, cand.text))
-            ttk.Checkbutton(self.inner, variable=var, text=cand.display,
+            ttk.Checkbutton(self.inner, variable=var, text="",
                             style="Card.TCheckbutton"
-                            ).grid(row=i, column=0, sticky="w",
-                                   padx=(12, 6), pady=4)
+                            ).grid(row=i, column=0, sticky="nw",
+                                   padx=(10, 0), pady=4)
+            title_lbl = ttk.Label(
+                self.inner, text=cand.display, style="Card.TLabel",
+                cursor="hand2", justify="left")
+            title_lbl.bind("<Button-1>",
+                           lambda _e, v=var: v.set(not bool(v.get())))
+            title_lbl.grid(row=i, column=1, sticky="w", padx=(2, 8), pady=4)
+            self._kw_title_labels.append(title_lbl)
             # Stapeln ritas i pixlar, inte med tecken. Blockglyfer (█ ━ ─)
             # har olika bredd och täckning i olika typsnitt och blir
             # oläsliga eller likadana beroende på vilket typsnitt datorn
@@ -6832,7 +7102,7 @@ class ReviewDialog:
             andel = max(0.06, min(1.0, cand.score / top))
             spår = tk.Frame(self.inner, width=BAR_WIDTH, height=8,
                             background=self.C["surface_sunk"])
-            spår.grid(row=i, column=1, sticky="w", padx=10)
+            spår.grid(row=i, column=2, sticky="w", padx=(6, 6))
             spår.grid_propagate(False)
             tk.Frame(spår, width=int(BAR_WIDTH * andel), height=8,
                      background=self.C["accent"]).place(x=0, y=0)
@@ -6840,9 +7110,12 @@ class ReviewDialog:
             owners = [o for o in self.rules.keyword_owners(cand.text)]
             if owners:
                 note += "  · finns i " + ", ".join(owners[:2])
-            ttk.Label(self.inner, text=note, style="CardMuted.TLabel"
-                      ).grid(row=i, column=2, sticky="w", padx=(10, 6))
+            note_lbl = ttk.Label(self.inner, text=note,
+                                 style="CardMuted.TLabel", justify="left")
+            note_lbl.grid(row=i, column=3, sticky="w", padx=(6, 6), pady=4)
+            self._kw_note_labels.append(note_lbl)
             if owners:
+                self._kw_has_rule_btn = True
                 btn_kw: Dict[str, Any] = {
                     "text": "Regel" if jump_img is not None else "↗ Regel",
                     "style": "CardLink.TButton",
@@ -6852,7 +7125,8 @@ class ReviewDialog:
                     btn_kw["image"] = jump_img
                     btn_kw["compound"] = "right"
                 ttk.Button(self.inner, **btn_kw).grid(
-                    row=i, column=3, sticky="e", padx=(0, 10))
+                    row=i, column=4, sticky="e", padx=(0, 8), pady=2)
+        self._relayout_keyword_rows()
 
     def _show_ocr_details(self) -> None:
         """Visa OCR-resultat i ett separat läsbart fönster utan att tränga undan valen."""
@@ -6868,11 +7142,14 @@ class ReviewDialog:
         _fit_geometry(win, 820, 680, 560, 380)
         win.columnconfigure(0, weight=1)
         win.rowconfigure(1, weight=1)
-        ttk.Label(
+        ocr_intro = ttk.Label(
             win,
             text="Texten nedan är automatisk OCR-avläsning. Kontrollera osäkra delar mot original-PDF:en.",
             style="CardMuted.TLabel", wraplength=760, justify="left",
-        ).grid(row=0, column=0, sticky="ew", padx=16, pady=(14, 8))
+        )
+        ocr_intro.grid(row=0, column=0, sticky="ew", padx=16, pady=(14, 8))
+        _bind_responsive_wrap(win, ocr_intro, reserve=44,
+                              minimum=220, maximum=900)
         body = ttk.Frame(win, style="Card.TFrame")
         body.grid(row=1, column=0, sticky="nsew", padx=14, pady=(0, 8))
         body.columnconfigure(0, weight=1)
@@ -13932,6 +14209,7 @@ class App:
             return
         dialog = self.category_settings_window
         dialog.title(f"Kategoriinställningar · {self._selected_cat()}")
+        _fit_geometry(dialog, 780, 510, 620, 420)
         dialog.deiconify()
         dialog.lift()
 
@@ -15021,12 +15299,8 @@ class App:
         dialog._icon_ref = brand_window(dialog)
         dialog.title(f"Stödord och undermappar · {cat['name']}")
         dialog.transient(self.root)
-        screen_w = max(520, int(self.root.winfo_screenwidth()) - 80)
-        screen_h = max(380, int(self.root.winfo_screenheight()) - 120)
-        dialog_w = min(860, screen_w)
-        dialog_h = min(660, screen_h)
-        dialog.minsize(min(520, dialog_w), min(360, dialog_h))
-        dialog.geometry(f"{dialog_w}x{dialog_h}")
+        _fit_geometry(dialog, 860, 660, 520, 380)
+        dialog_w = int(getattr(dialog, "_fitted_size", (860, 660))[0] or 860)
         dialog.columnconfigure(0, weight=1)
         dialog.rowconfigure(2, weight=1)
         try:
@@ -15034,19 +15308,27 @@ class App:
         except Exception:
             pass
 
-        ttk.Label(
+        map_title_lbl = ttk.Label(
             dialog,
             text=(f"{cat['name']}  ·  dra ett stödord från vänster till en "
                   "mapp till höger"),
-            style="CardTitle.TLabel", wraplength=dialog_w - 40, justify="left"
-        ).grid(row=0, column=0, sticky="ew", padx=16, pady=(14, 4))
-        ttk.Label(
+            style="CardTitle.TLabel", wraplength=max(240, dialog_w - 40),
+            justify="left"
+        )
+        map_title_lbl.grid(row=0, column=0, sticky="ew", padx=16, pady=(14, 4))
+        _bind_responsive_wrap(dialog, map_title_lbl, reserve=40,
+                              minimum=220, maximum=960)
+        map_sub_lbl = ttk.Label(
             dialog,
             text=("Välj också ett standardord för kategorin. Dra ett stödord "
                   "till en mapp, eller markera ord och mapp och tryck Ctrl+M. "
                   "Kopplingen styr dokumenttypen men ersätter inte säker kategorimatchning."),
-            style="CardMuted.TLabel", wraplength=dialog_w - 40, justify="left"
-        ).grid(row=1, column=0, sticky="ew", padx=16, pady=(0, 10))
+            style="CardMuted.TLabel", wraplength=max(240, dialog_w - 40),
+            justify="left"
+        )
+        map_sub_lbl.grid(row=1, column=0, sticky="ew", padx=16, pady=(0, 10))
+        _bind_responsive_wrap(dialog, map_sub_lbl, reserve=40,
+                              minimum=220, maximum=960)
 
         body = ttk.Frame(dialog, style="Card.TFrame")
         body.grid(row=2, column=0, sticky="nsew", padx=14, pady=(0, 8))
@@ -17929,9 +18211,13 @@ class App:
         dialog.title("Uppdateringen är klar" if self.settings.get(
             "ui_language", "sv") != "en" else "Update complete")
         dialog.transient(self.root)
-        dialog.resizable(False, False)
-        dialog.geometry("520x270")
+        dialog.resizable(True, True)
+        _fit_geometry(dialog, 560, 320, 440, 260)
         dialog.columnconfigure(0, weight=1)
+        try:
+            dialog.rowconfigure(0, weight=1)
+        except Exception:
+            pass
         english = self.settings.get("ui_language", "sv") == "en"
 
         card = ttk.Frame(dialog, style="Card.TFrame")
@@ -17945,9 +18231,11 @@ class App:
                  if english else
                  "ArkivPiloten startar om automatiskt för att börja använda "
                  "den nya versionen.")
-        ttk.Label(card, text=intro, style="CardMuted.TLabel",
-                  wraplength=450, justify="left").grid(
-                      row=1, column=0, sticky="w", padx=18, pady=(0, 12))
+        intro_lbl = ttk.Label(card, text=intro, style="CardMuted.TLabel",
+                              wraplength=450, justify="left")
+        intro_lbl.grid(row=1, column=0, sticky="w", padx=18, pady=(0, 12))
+        _bind_responsive_wrap(card, intro_lbl, reserve=44,
+                              minimum=220, maximum=720)
 
         timing = ttk.Frame(card, style="CardInner.TFrame")
         timing.grid(row=2, column=0, sticky="ew", padx=18, pady=(0, 8))
@@ -17961,12 +18249,16 @@ class App:
         status = ttk.Label(timing, style="CardMuted.TLabel", justify="left",
                            wraplength=360)
         status.grid(row=1, column=1, sticky="nw")
+        _bind_responsive_wrap(timing, status, reserve=96,
+                              minimum=180, maximum=640)
 
         note = ("You can close this notice; the restart will continue." if english
                 else "Du kan stänga rutan – omstarten fortsätter ändå.")
-        ttk.Label(card, text=note, style="CardMuted.TLabel",
-                  wraplength=450, justify="left").grid(
-                      row=3, column=0, sticky="w", padx=18, pady=(0, 12))
+        note_lbl = ttk.Label(card, text=note, style="CardMuted.TLabel",
+                             wraplength=450, justify="left")
+        note_lbl.grid(row=3, column=0, sticky="w", padx=18, pady=(0, 12))
+        _bind_responsive_wrap(card, note_lbl, reserve=44,
+                              minimum=220, maximum=720)
         actions = ttk.Frame(card, style="CardInner.TFrame")
         actions.grid(row=4, column=0, sticky="ew", padx=18, pady=(0, 16))
         actions.columnconfigure(0, weight=1)
