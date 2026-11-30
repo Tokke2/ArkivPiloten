@@ -976,6 +976,8 @@ class Theme:
             self.root.option_add("*TCombobox*Listbox.font", self.f_base)
         except Exception:
             pass
+        if not getattr(self.root, "_combobox_wheel_guard_installed", False):
+            self._install_combobox_wheel_guard()
 
         # -- kryss och radio ----------------------------------------------
         # clam ritar bocken som en glyf i `indicatorforeground` ovanpå
@@ -1032,6 +1034,48 @@ class Theme:
         self._cfg("Status.TLabel", background=c["header_bg"],
                      foreground=c["text_muted"], font=self.f_small,
                      padding=(px(12), px(7)))
+
+    def _install_combobox_wheel_guard(self) -> None:
+        """Ignore wheel scrolling on closed dropdowns in standalone Theme windows."""
+        root = self.root
+        if root is None or not hasattr(root, "bind_class"):
+            return
+
+        def _guard(event, _root=root):
+            widget = getattr(event, "widget", None)
+            tk_obj = getattr(widget, "tk", None) or getattr(_root, "tk", None)
+            if tk_obj is None or widget is None:
+                return "break"
+            try:
+                popdown = tk_obj.call("ttk::combobox::PopdownWindow", widget)
+                if bool(int(tk_obj.call("winfo", "ismapped", popdown))):
+                    delta = int(getattr(event, "delta", 0) or 0)
+                    steps = (-1 if delta > 0 else 1) if delta else (
+                        -1 if getattr(event, "num", 0) == 4 else
+                        1 if getattr(event, "num", 0) == 5 else 0)
+                    if steps:
+                        tk_obj.call(f"{popdown}.f.l", "yview", "scroll",
+                                    steps, "units")
+            except Exception:
+                pass
+            return "break"
+
+        seqs = ["<MouseWheel>", "<Shift-MouseWheel>",
+                "<Button-4>", "<Button-5>",
+                "<Shift-Button-4>", "<Shift-Button-5>"]
+        try:
+            for seq in tuple(root.bind_class("TCombobox") or ()):
+                if any(tok in seq for tok in ("MouseWheel", "TouchpadScroll",
+                                              "Button-4", "Button-5")):
+                    if seq not in seqs:
+                        seqs.append(seq)
+        except Exception:
+            pass
+        for seq in seqs:
+            try:
+                root.bind_class("TCombobox", seq, _guard)
+            except Exception:
+                continue
 
     # ======================================================================
     # Byggstenar

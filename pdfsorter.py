@@ -1484,6 +1484,7 @@ def install_snabbtangenter(root) -> None:
     root.bind_class("Listbox", "<Key>", _ta_listbox, add="+")
     root.bind_class("TCombobox", "<FocusOut>", _ta_forget, add="+")
     root.bind_class("Listbox", "<FocusOut>", _ta_forget, add="+")
+    install_combobox_wheel_guard(root)
 
 
 # --------------------------------------------------------------------------
@@ -5518,6 +5519,174 @@ def _reinstall_tab_wheel() -> None:
     _bind_tab_wheel(root)
 
 
+_COMBOBOX_WHEEL_SEQS = (
+    "<MouseWheel>",
+    "<Shift-MouseWheel>",
+    "<Button-4>",
+    "<Button-5>",
+    "<Shift-Button-4>",
+    "<Shift-Button-5>",
+)
+
+
+def _resolve_tk_widget(widget, root=None):
+    """Return (widget_obj, tk_obj, tk_path) safely across objects and str paths."""
+    if widget is None and root is None:
+        return None, None, ""
+    if isinstance(widget, str):
+        tk_obj = getattr(root, "tk", None)
+        resolved = widget
+        if root is not None and hasattr(root, "nametowidget"):
+            try:
+                resolved = root.nametowidget(widget)
+                tk_obj = getattr(resolved, "tk", tk_obj)
+            except Exception:
+                pass
+        return resolved, tk_obj, widget
+    tk_obj = getattr(widget, "tk", None) or getattr(root, "tk", None)
+    path = str(widget) if tk_obj is not None else ""
+    return widget, tk_obj, path
+
+
+def _combobox_popdown_open(widget, root=None) -> bool:
+    """Return True only when the combobox popdown menu is actively open."""
+    if widget is None:
+        return False
+    w_obj, tk_obj, path = _resolve_tk_widget(widget, root=root)
+    target = path or w_obj
+    if tk_obj is None or not target:
+        return False
+    try:
+        popdown = tk_obj.call("ttk::combobox::PopdownWindow", target)
+        return bool(int(tk_obj.call("winfo", "ismapped", popdown)))
+    except Exception:
+        return False
+
+
+def _any_combobox_popdown_open(widget, root=None) -> bool:
+    """Return True if any combobox popdown menu is currently open."""
+    _w_obj, tk_obj, _path = _resolve_tk_widget(widget, root=root)
+    if tk_obj is None:
+        return False
+    try:
+        grab = tk_obj.call("grab", "current")
+    except Exception:
+        grab = ""
+    if not grab:
+        return False
+    name = str(grab)
+    if not name.endswith(".popdown") and ".popdown" not in name.lower():
+        return False
+    try:
+        return bool(int(tk_obj.call("winfo", "ismapped", name)))
+    except Exception:
+        return False
+
+
+def _is_closed_real_combobox(widget) -> bool:
+    """True for a live Tk ttk.Combobox whose dropdown list is closed."""
+    if widget is None or getattr(widget, "tk", None) is None:
+        return False
+    try:
+        if widget.winfo_class() != "TCombobox":
+            return False
+    except Exception:
+        return False
+    return not _combobox_popdown_open(widget)
+
+
+def _scroll_combobox_popdown(widget, event, root=None) -> bool:
+    """Scroll an actively open combobox popdown listbox without committing."""
+    if not _combobox_popdown_open(widget, root=root):
+        return False
+    steps = _wheel_steps(event)
+    if not steps:
+        return True
+    w_obj, tk_obj, path = _resolve_tk_widget(widget, root=root)
+    target = path or w_obj
+    if tk_obj is None or not target:
+        return True
+    try:
+        popdown = str(tk_obj.call("ttk::combobox::PopdownWindow", target))
+        tk_obj.call(f"{popdown}.f.l", "yview", "scroll", steps, "units")
+    except Exception:
+        pass
+    return True
+
+
+def _scroll_enclosing_for_widget(widget, event, root=None) -> bool:
+    """Scroll the enclosing tab or dialog canvas under an inactive dropdown."""
+    w_obj, _tk_obj, _path = _resolve_tk_widget(widget, root=root)
+    steps = _wheel_steps(event)
+    if not steps or w_obj is None or isinstance(w_obj, str):
+        return False
+    cur = w_obj
+    seen = set()
+    for _ in range(64):
+        if cur is None or id(cur) in seen:
+            break
+        seen.add(id(cur))
+        canvas = getattr(cur, "_wheel_scroll_canvas", None)
+        if canvas is not None:
+            try:
+                canvas.yview_scroll(steps, "units")
+                return True
+            except Exception:
+                return False
+        cur = getattr(cur, "master", None)
+    app = _TAB_WHEEL_APP
+    if app is not None:
+        for canvas, _namn in getattr(app, "_scroll_canvases", []):
+            try:
+                if app._widget_in_canvas(w_obj, canvas):
+                    canvas.yview_scroll(steps * 3, "units")
+                    return True
+            except Exception:
+                continue
+    return False
+
+
+def _combobox_wheel(event, root=None) -> str:
+    """Ignore mouse wheel on dropdowns unless actively opened (all windows)."""
+    widget = getattr(event, "widget", None)
+    if _combobox_popdown_open(widget, root=root):
+        _scroll_combobox_popdown(widget, event, root=root)
+        return "break"
+    if _any_combobox_popdown_open(widget, root=root):
+        return "break"
+    _scroll_enclosing_for_widget(widget, event, root=root)
+    return "break"
+
+
+def install_combobox_wheel_guard(root) -> None:
+    """Replace Tk's TCombobox class wheel bindings across all app windows."""
+    if root is None or not hasattr(root, "bind_class"):
+        return
+    try:
+        existing = tuple(root.bind_class("TCombobox") or ())
+    except Exception:
+        existing = ()
+    seqs = list(_COMBOBOX_WHEEL_SEQS)
+    for seq in existing:
+        if any(tok in seq for tok in ("MouseWheel", "TouchpadScroll",
+                                      "Button-4", "Button-5")):
+            if seq not in seqs:
+                seqs.append(seq)
+
+    def _guard(event, _root=root):
+        return _combobox_wheel(event, root=_root)
+
+    for seq in seqs:
+        try:
+            root.bind_class("TCombobox", seq, _guard)
+        except Exception:
+            continue
+    try:
+        root._combobox_wheel_guard_installed = True
+    except Exception:
+        pass
+
+
 def _dialog_wheel(inner_canvas, outer_canvas, is_inner, event,
                   dropdown_open: bool = False):
     """Mushjul i granskningsdialogen (ANVÄNDARORDER 2026-08-26):
@@ -5733,6 +5902,8 @@ class ReviewDialog:
         # än skärmen. Stödordslistan behåller sin egen inre rullning.
         self._outer = tk.Canvas(self.win, highlightthickness=0, borderwidth=0,
                                 background=self.C["bg"])
+        self.win._wheel_scroll_canvas = self._outer
+        install_combobox_wheel_guard(self.win)
         self._outer_sb = ttk.Scrollbar(self.win, orient="vertical",
                                        command=self._outer.yview)
         self._outer.configure(yscrollcommand=self._outer_sb.set)
@@ -6198,9 +6369,12 @@ class ReviewDialog:
         def _wheel(event):
             return _dialog_wheel(
                 canvas, self._outer, _in_inner, event,
-                dropdown_open=self._popdown_open())
-        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
-            self.win.bind_all(seq, _wheel)
+                dropdown_open=self._any_dropdown_open())
+        for seq in ("<MouseWheel>", "<Shift-MouseWheel>", "<Button-4>", "<Button-5>"):
+            try:
+                self.win.bind_all(seq, _wheel)
+            except Exception:
+                pass
         self._canvas = canvas
 
         self.vars: List[Tuple[Any, str]] = []
@@ -6326,6 +6500,11 @@ class ReviewDialog:
         self.subfolder_combo = ttk.Combobox(
             subrow, textvariable=self.var_subfolder, values=(), state="normal")
         self.subfolder_entry = self.subfolder_combo
+        for _seq in ("<MouseWheel>", "<Shift-MouseWheel>", "<Button-4>", "<Button-5>"):
+            try:
+                self.subfolder_combo.bind(_seq, self._combo_wheel)
+            except Exception:
+                pass
         # Målsökvägen uppdateras live medan användaren skriver/väljer.
         self.var_subfolder.trace_add(
             "write", lambda *_: self._update_destination_preview())
@@ -7668,6 +7847,15 @@ class ReviewDialog:
         except Exception:
             return False
 
+    def _any_dropdown_open(self) -> bool:
+        """True when either category or subfolder dropdown is actively open."""
+        win = getattr(self, "win", None)
+        return bool(
+            self._popdown_open()
+            or _combobox_popdown_open(getattr(self, "subfolder_combo", None), root=win)
+            or _any_combobox_popdown_open(getattr(self, "combo", None), root=win)
+        )
+
     def _popdown_clear_selection(self) -> None:
         """Visa första träffen utan att välja åt användaren.
 
@@ -7973,7 +8161,13 @@ class ReviewDialog:
 
     def _combo_wheel(self, event) -> str:
         """Mushjulet rullar fönstret endast när kategorilistan är stängd."""
-        if self._popdown_open():
+        open_fn = getattr(self, "_any_dropdown_open", None)
+        is_open = open_fn() if callable(open_fn) else self._popdown_open()
+        if is_open:
+            target = (getattr(event, "widget", None)
+                      or getattr(self, "combo", None))
+            _scroll_combobox_popdown(
+                target, event, root=getattr(self, "win", None))
             return "break"
         try:
             delta = int(getattr(event, "delta", 0) or 0)
@@ -8129,7 +8323,7 @@ class ReviewDialog:
                 pass
         if hasattr(self, "_prev_pil"):
             self._prev_pil.clear()
-        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+        for seq in ("<MouseWheel>", "<Shift-MouseWheel>", "<Button-4>", "<Button-5>"):
             try:
                 self._canvas.unbind_all(seq)
             except Exception:
@@ -10072,6 +10266,8 @@ class App:
         pekaren får sköta saken själv (en lista eller ett inmatningsfält
         ska aldrig flytta hela fliken).
         """
+        if _any_combobox_popdown_open(getattr(self, "root", None)):
+            return "break"
         try:
             w = self.root.winfo_containing(event.x_root, event.y_root)
         except Exception:
@@ -10081,7 +10277,7 @@ class App:
         for canvas, _namn in getattr(self, "_scroll_canvases", []):
             if not self._widget_in_canvas(w, canvas):
                 continue
-            if _widget_scrolls_itself(w):
+            if _widget_scrolls_itself(w) and not _is_closed_real_combobox(w):
                 return ""
             steg = _wheel_steps(event)
             if not steg:
@@ -11204,6 +11400,7 @@ class App:
             text_scale=1.25 if text_size == "large" else 1.0,
             dpi_override=float(new_dpi))
         self.C = self.theme.c
+        install_combobox_wheel_guard(self.root)
         brand_lbl = getattr(self, "_brand_icon_label", None)
         if brand_lbl is not None:
             try:
@@ -11284,6 +11481,7 @@ class App:
             text_scale=1.25 if text_size == "large" else 1.0,
             dpi_override=cur_dpi)
         self.C = self.theme.c
+        install_combobox_wheel_guard(self.root)
         self._retint_raw()
         self._replace_raw_fonts(old_theme, self.theme)
         self._apply_micro_icons()
