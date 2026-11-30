@@ -120,3 +120,20 @@ def test_map_event_leaves_minimized_window_and_child_events_alone():
     child_event = type("Event", (), {"widget": object()})()
     P._maximize_after_map(window, child_event)
     assert window.idle_callback is None
+
+
+def test_map_event_never_maximizes_when_withdrawn_or_startup_locked():
+    window = _MaximizableWindow(1920, 1080, support_zoomed=True)
+    window.current_state = "withdrawn"
+    P._maximize_after_map(window)
+    assert window.idle_callback is None
+
+    # Even if <Map> fired while normal, turning withdrawn/locked before idle
+    # runs must prevent zooming the window back onto screen.
+    window2 = _MaximizableWindow(1920, 1080, support_zoomed=True)
+    window2.current_state = "normal"
+    P._maximize_after_map(window2)
+    assert window2.idle_callback is not None
+    window2._startup_minimized_lock = True
+    window2.idle_callback()
+    assert window2.state_request is None

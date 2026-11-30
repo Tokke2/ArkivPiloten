@@ -207,3 +207,67 @@ def test_restart_after_update_stays_minimized_too():
     assert "_maximize_after_map(self.root, event)" in text
     assert "self.root.deiconify()" not in text
     assert "self.root.iconify()" in text
+
+
+def test_ensure_stdio_streams_recovers_none_under_pythonw(monkeypatch):
+    import sys as _sys
+
+    monkeypatch.setattr(_sys, "stdout", None)
+    monkeypatch.setattr(_sys, "stderr", None)
+    P._ensure_stdio_streams()
+    try:
+        assert _sys.stdout is not None
+        assert _sys.stderr is not None
+        _sys.stderr.write("pythonw stderr ok\n")
+    finally:
+        for stream in (_sys.stdout, _sys.stderr):
+            try:
+                if stream is not None:
+                    stream.close()
+            except Exception:
+                pass
+
+
+def test_tray_boot_retry_hides_window_when_tray_recovers(monkeypatch):
+    hidden = []
+    synced = []
+    app = object.__new__(P.App)
+    app._quitting = False
+    app.visible = False
+    app.tray = None
+    app._tray_boot_pending = True
+    app._tray_boot_attempts = 0
+    app.settings = {"tray_enabled": True}
+    app._h = lambda *a, **kw: None
+    app._sync_tray = lambda: synced.append(True)
+    app.hide_window = lambda reason="": hidden.append(reason)
+
+    calls = [0]
+
+    class DelayedTray:
+        def __init__(self, _app):
+            pass
+
+        def start(self):
+            calls[0] += 1
+            return calls[0] >= 2
+
+    monkeypatch.setattr(P, "TrayIcon", DelayedTray)
+    monkeypatch.setattr(P, "tray_hidden_start_safe", lambda: (True, ""))
+
+    P.App._check_tray_health(app)
+    assert app.tray is None and app._tray_boot_pending is True
+    P.App._check_tray_health(app)
+    assert app.tray is not None and app._tray_boot_pending is False
+    assert synced == [True]
+    assert hidden == ["systemfält klart efter start"]
+
+
+def test_duplicate_tray_launch_keeps_existing_instance_minimized():
+    source = (ROOT / "pdfsorter.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    main_fn = next(node for node in tree.body
+                   if isinstance(node, ast.FunctionDef) and node.name == "main")
+    text = ast.unparse(main_fn)
+    assert "if args.tray:" in text
+    assert "request_show()" in text

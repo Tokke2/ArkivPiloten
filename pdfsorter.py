@@ -5386,19 +5386,33 @@ def _maximize_after_map(win, event=None) -> None:
 
     Vissa fönsterhanterare ignorerar ``state('zoomed')`` innan det första
     visningseventet. Schemalägg därför maximering efter Map/återställning,
-    men låt avsiktlig minimering till aktivitetsfältet vara ifred.
+    men låt avsiktlig minimering till aktivitetsfältet eller startlåsning
+    vara ifred så att appen alltid startar minimerad.
     """
     if event is not None and getattr(event, "widget", win) is not win:
         return
+    if getattr(win, "_startup_minimized_lock", False):
+        return
     try:
-        if win.state() == "iconic":
+        if win.state() in ("iconic", "withdrawn"):
             return
     except Exception:
         pass
-    try:
-        win.after_idle(lambda: _maximize_window(win))
-    except Exception:
+
+    def _run_if_visible() -> None:
+        if getattr(win, "_startup_minimized_lock", False):
+            return
+        try:
+            if win.state() in ("iconic", "withdrawn"):
+                return
+        except Exception:
+            pass
         _maximize_window(win)
+
+    try:
+        win.after_idle(_run_if_visible)
+    except Exception:
+        _run_if_visible()
 
 
 # --------------------------------------------------------------------------
@@ -9244,12 +9258,15 @@ class App:
         #: Sätts när appen avslutas. Kön får då inte skapa fler dialoger.
         self._closing = False
         self._startup_taskbar_minimize = False
+        self._tray_boot_pending = False
+        self._tray_boot_attempts = 0
         self._icon_ref = None                    # håll kvar PhotoImage
 
         self.root = tk.Tk()
         # Keep the top-level withdrawn while the interface and tray icon are
         # initialized. This prevents even a brief maximized-window flash on
         # normal launch and after a background update restart.
+        self.root._startup_minimized_lock = True
         self.root.withdraw()
         if diag is not None:
             # Undantag i knappar/after-jobb fångas av Tk och skrevs tidigare
@@ -9428,8 +9445,9 @@ class App:
                 self._h("systemfält", "Systemfältsikon startad")
             else:
                 self.tray = None
+                self._tray_boot_pending = True
                 self._h("systemfält", "Systemfältsikonen KUNDE INTE startas "
-                        "(pystray-fel) - appen körs utan ikon", "warn")
+                        "(pystray-fel) - försöker igen automatiskt i bakgrunden", "warn")
                 if start_hidden or self.settings.get("start_minimized", True):
                     self._log("Systemfältet är inte tillgängligt "
                               "(installera pystray) - minimerar till "
@@ -9504,7 +9522,27 @@ class App:
     def _check_tray_health(self) -> None:
         """Starta om systemfältsikonen om bakgrundstråden dött; visa annars fönstret."""
         tray = getattr(self, "tray", None)
-        if tray is None or getattr(self, "_quitting", False):
+        if getattr(self, "_quitting", False):
+            return
+        if tray is None:
+            if (getattr(self, "_tray_boot_pending", False)
+                    and self.settings.get("tray_enabled", True)
+                    and TrayIcon is not None):
+                boot_attempts = int(getattr(self, "_tray_boot_attempts", 0))
+                if boot_attempts >= 12:
+                    self._tray_boot_pending = False
+                    return
+                self._tray_boot_attempts = boot_attempts + 1
+                candidate = TrayIcon(self)
+                if candidate.start():
+                    self.tray = candidate
+                    self._tray_boot_pending = False
+                    self._sync_tray()
+                    self._h("systemfält", "Systemfältsikonen startades i bakgrunden", "ok")
+                    if not getattr(self, "visible", False):
+                        säkert, _ = tray_hidden_start_safe()
+                        if säkert:
+                            self.hide_window("systemfält klart efter start")
             return
         is_alive = getattr(tray, "is_alive", None)
         if not callable(is_alive) or is_alive():
@@ -17981,8 +18019,8 @@ class App:
         släpps först - annars skulle den nya instansen tro att appen redan
         kör och bara be den döende processen visa fönstret.
         """
-        # An update restart should reopen the window so it is unmistakable
-        # that the new process started; normal app launches stay minimized.
+        # Every startup stays minimized (even after an update restart);
+        # --restart-after-update logs the verified update cleanly.
         dold = False
         bevaka = bool(self.watcher and self.watcher.running)
         rot = Path(__file__).resolve().parent
@@ -18810,6 +18848,7 @@ class App:
         self._h("fönster",
                 f"Fönstret visas ({reason or 'anledning ej angiven'})")
         try:
+            self.root._startup_minimized_lock = False
             self.root.deiconify()
             _maximize_window(self.root)
             self.root.lift()
@@ -18840,6 +18879,7 @@ class App:
         if not getattr(self, "_busy", False):
             return
         try:
+            self.root._startup_minimized_lock = False
             self.root.deiconify()
             _maximize_window(self.root)
             self.root.lift()
@@ -19458,7 +19498,27 @@ def _start_gui_without_console(argv: List[str]) -> bool:
         return False
 
 
+def _ensure_stdio_streams() -> None:
+    """Säkerställ att sys.stdout/sys.stderr aldrig är None under pythonw.exe.
+
+    Windows autostart kör pythonw.exe direkt mot pdfsorter.py utan att gå
+    via pdfsorter.pyw; utan standardströmmar kraschar biblioteksvarningar
+    och felutskrifter tyst innan fönstret eller systemfältsikonen ens skapats.
+    """
+    try:
+        if sys.stdout is None:
+            sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    except OSError:
+        pass
+    try:
+        if sys.stderr is None:
+            sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def main(argv: Optional[List[str]] = None) -> int:
+    _ensure_stdio_streams()
     args_for_handoff = list(sys.argv[1:] if argv is None else argv)
     if _start_gui_without_console(args_for_handoff):
         return 0
@@ -19751,6 +19811,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         session_log("cli", f"Kommandoradskörning klar, slutkod {kod}")
         return kod
 
+    app_root = Path(__file__).resolve().parent
+    try:
+        os.chdir(app_root)
+    except OSError:
+        pass
+    if str(app_root) not in sys.path:
+        sys.path.insert(0, str(app_root))
+
     try:
         import tkinter  # noqa: F401
     except Exception:
@@ -19769,12 +19837,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     lås = InstanceLock()
     if not lås.acquire():
         if not lås.lock_error:
-            session_log("start", f"En instans kör redan "
-                        f"(PID {lås.other_pid or 'okänt'}) - "
-                        "begär att det befintliga fönstret visas")
-            if not request_show():
-                session_log("start", "Kunde inte skicka signalen för att visa "
-                            "det befintliga fönstret", "warn")
+            if args.tray:
+                session_log("start", f"En instans kör redan "
+                            f"(PID {lås.other_pid or 'okänt'}) - "
+                            "dold start (--tray) lämnar befintligt fönster minimerat")
+            else:
+                session_log("start", f"En instans kör redan "
+                            f"(PID {lås.other_pid or 'okänt'}) - "
+                            "begär att det befintliga fönstret visas")
+                if not request_show():
+                    session_log("start", "Kunde inte skicka signalen för att visa "
+                                "det befintliga fönstret", "warn")
             return 0
         fel = ("Kunde inte säkra enkel instans; en ny kopia startades inte. "
                f"{lås.lock_error}")

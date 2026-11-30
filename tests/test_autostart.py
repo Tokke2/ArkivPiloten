@@ -400,3 +400,93 @@ def test_tray_hidden_start_is_refused_on_gnome_xorg(app, monkeypatch):
     assert S.tray_hidden_start_safe()[0] is True
     monkeypatch.delenv("DISPLAY")
     assert S.tray_hidden_start_safe()[0] is False
+
+
+def test_windows_startup_approved_disabled_is_detected_and_repaired(
+        app, monkeypatch):
+    S, tmp, main = app
+    monkeypatch.setattr(S.sys, "platform", "win32")
+    python = tmp / "Python" / "python.exe"
+    python.parent.mkdir(exist_ok=True)
+    python.write_text("", encoding="utf-8")
+    pythonw = python.with_name("pythonw.exe")
+    pythonw.write_text("", encoding="utf-8")
+    monkeypatch.setattr(S.sys, "executable", str(python))
+
+    mod = types.ModuleType("winreg")
+    mod.HKEY_CURRENT_USER = 1
+    mod.KEY_ALL_ACCESS = 0xF003F
+    mod.KEY_READ = 0x20019
+    mod.KEY_SET_VALUE = 0x0002
+    mod.REG_SZ = 1
+    mod.REG_BINARY = 3
+
+    cmd, _ = S._launch_target()
+    assert cmd == f'"{pythonw}" "{main}" --tray'
+
+    keys = {
+        S._WIN_RUN_KEY: {"ArkivPiloten": cmd},
+        S._WIN_STARTUP_APPROVED_RUN: {
+            "ArkivPiloten": b"\x03\x00\x00\x00\x11\x22\x33\x44\x55\x66\x77\x88",
+        },
+    }
+
+    class Key:
+        def __init__(self, path):
+            self.path = path
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def OpenKey(_root, path, reserved=0, access=0):
+        if path not in keys:
+            raise FileNotFoundError(path)
+        return Key(path)
+
+    def CreateKeyEx(_root, path, reserved=0, access=0):
+        keys.setdefault(path, {})
+        return Key(path)
+
+    def QueryValueEx(key, name):
+        bucket = keys.get(key.path, {})
+        if name not in bucket:
+            raise FileNotFoundError(name)
+        val = bucket[name]
+        return val, (3 if isinstance(val, bytes) else 1)
+
+    def SetValueEx(key, name, reserved, typ, value):
+        keys.setdefault(key.path, {})[name] = value
+
+    def DeleteValue(key, name):
+        bucket = keys.get(key.path, {})
+        if name not in bucket:
+            raise FileNotFoundError(name)
+        del bucket[name]
+
+    def EnumValue(key, index):
+        items = list(keys.get(key.path, {}).items())
+        if index >= len(items):
+            raise OSError()
+        k, v = items[index]
+        return k, v, (3 if isinstance(v, bytes) else 1)
+
+    mod.OpenKey = OpenKey
+    mod.CreateKeyEx = CreateKeyEx
+    mod.QueryValueEx = QueryValueEx
+    mod.SetValueEx = SetValueEx
+    mod.DeleteValue = DeleteValue
+    mod.EnumValue = EnumValue
+    monkeypatch.setitem(sys.modules, "winreg", mod)
+
+    assert S.classify_autostart() == "disabled_by_os"
+    assert S.autostart_up_to_date() is False
+
+    ok, msg = S.sync_autostart(True)
+    assert ok, msg
+    assert "disabled_by_os" in msg
+    assert keys[S._WIN_STARTUP_APPROVED_RUN]["ArkivPiloten"][0] == 0x02
+    assert S.classify_autostart() == "correct"
+    assert S.autostart_up_to_date() is True

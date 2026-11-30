@@ -951,6 +951,12 @@ def brand_window(root: Any, size: int = 64) -> Any:
 AUTOSTART_OK = frozenset({"correct", "startup_folder"})
 AUTOSTART_LABEL = "com.arkivpiloten.autostart"
 _WIN_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+_WIN_STARTUP_APPROVED_RUN = (
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+)
+_WIN_STARTUP_APPROVED_FOLDER = (
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder"
+)
 
 
 def _frozen_app() -> bool:
@@ -987,7 +993,17 @@ def _launch_target() -> Tuple[str, str]:
     """Kommandosträng + arbetskatalog (Windows-registret/status)."""
     argv, workdir = _launch_argv()
     if sys.platform.startswith("win"):
-        cmd = subprocess.list2cmdline(argv)
+        # Citera alltid program- och skriptsökväg explicit på Windows så att
+        # Run-nyckeln tolkas konsekvent oavsett mellanslag/tecken i sökvägen.
+        quoted = [f'"{argv[0]}"']
+        if len(argv) >= 2 and not argv[1].startswith("-"):
+            quoted.append(f'"{argv[1]}"')
+            rest = argv[2:]
+        else:
+            rest = argv[1:]
+        if rest:
+            quoted.append(subprocess.list2cmdline(rest))
+        cmd = " ".join(quoted)
     else:
         import shlex
         cmd = shlex.join(argv)
@@ -1061,6 +1077,54 @@ def _win_registry_write(value: Optional[str]) -> Tuple[bool, str]:
         return True, ""
     except Exception as exc:
         return False, f"{type(exc).__name__}: {exc}"
+
+
+def _win_startup_approved_disabled(*, run_mode: bool = True) -> bool:
+    """Sant om Windows Aktivitetshanteraren inaktiverat autostartposten."""
+    try:
+        import winreg
+        subkey = _WIN_STARTUP_APPROVED_RUN if run_mode else _WIN_STARTUP_APPROVED_FOLDER
+        value_name = APP_NAME if run_mode else f"{APP_NAME}.lnk"
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            subkey,
+            0,
+            getattr(winreg, "KEY_READ", 0x20019),
+        ) as key:
+            raw, _typ = winreg.QueryValueEx(key, value_name)
+        if isinstance(raw, (bytes, bytearray)):
+            return len(raw) == 0 or raw[0] not in (0x02, 0x06)
+    except FileNotFoundError:
+        return False
+    except Exception:
+        return False
+    return False
+
+
+def _win_enable_startup_approved(*, run_mode: bool = True) -> None:
+    """Återaktivera StartupApproved om Windows 10/11 tidigare stängt av posten."""
+    try:
+        import winreg
+        subkey = _WIN_STARTUP_APPROVED_RUN if run_mode else _WIN_STARTUP_APPROVED_FOLDER
+        value_name = APP_NAME if run_mode else f"{APP_NAME}.lnk"
+        access = (
+            getattr(winreg, "KEY_READ", 0x20019)
+            | getattr(winreg, "KEY_SET_VALUE", 0x0002)
+        )
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey, 0, access) as key:
+            raw, _typ = winreg.QueryValueEx(key, value_name)
+            if isinstance(raw, (bytes, bytearray)) and (
+                len(raw) == 0 or raw[0] not in (0x02, 0x06)
+            ):
+                winreg.SetValueEx(
+                    key,
+                    value_name,
+                    0,
+                    getattr(winreg, "REG_BINARY", 3),
+                    b"\x02" + b"\x00" * 11,
+                )
+    except Exception:
+        pass
 
 
 def _win_startup_lnk() -> Path:
@@ -1249,13 +1313,19 @@ def classify_autostart() -> str:
             if value is None and not lnk_exists:
                 return "missing"
             if value is None:
+                if _win_startup_approved_disabled(run_mode=False):
+                    return "disabled_by_os"
                 return "startup_folder"
             if lnk_exists:
                 return "duplicate"
+            if _win_startup_approved_disabled(run_mode=True):
+                return "disabled_by_os"
             cmd, _workdir = _launch_target()
-            n_cur, n_cmd = value.casefold().replace("\\", "/"), \
-                cmd.casefold().replace("\\", "/")
-            if n_cmd in n_cur:
+            n_cur = value.casefold().replace("\\", "/")
+            n_cmd = cmd.casefold().replace("\\", "/")
+            q_cur = n_cur.replace('"', "")
+            q_cmd = n_cmd.replace('"', "")
+            if n_cmd in n_cur or q_cmd in q_cur:
                 return "correct"
             mål = (str(sys.executable) if _frozen_app()
                    else str(_main_script)).casefold().replace("\\", "/")
@@ -1516,6 +1586,7 @@ def _win_make_lnk(target: Path) -> Tuple[bool, str]:
             f"$s.TargetPath='{_ps_quote(exe)}';"
             f"$s.Arguments='{_ps_quote(args)}';"
             f"$s.WorkingDirectory='{_ps_quote(workdir)}';"
+            "$s.WindowStyle=7;"
             f"$s.Description='{_ps_quote(APP_NAME)}';"
             + (f"$s.IconLocation='{_ps_quote(icon)}';" if icon else "") +
             "$s.Save()")
@@ -1627,6 +1698,7 @@ def set_autostart(enabled: bool) -> Tuple[bool, str]:
             if enabled:
                 ok, err = _win_registry_write(cmd)
                 if ok:
+                    _win_enable_startup_approved(run_mode=True)
                     # Dubbelpost: registret räcker. Städa en gammal
                     # Startup-genväg från reservvägen, annars startar
                     # appen två gånger vid varje inloggning.
@@ -1637,6 +1709,7 @@ def set_autostart(enabled: bool) -> Tuple[bool, str]:
                     return True, "Registret uppdaterat"
                 ok, msg = _win_make_lnk(_win_startup_lnk())
                 if ok:
+                    _win_enable_startup_approved(run_mode=False)
                     return True, f"Startup-mappen (registerreserv): {msg}"
                 return False, (f"Kunde inte slå på autostart "
                                f"(register: {err}; genväg: {msg})")
@@ -1936,9 +2009,9 @@ class TrayIcon:
 
             # Starta inte appen dold utifrån enbart en lyckad Thread.start():
             # vänta tills pystray har byggt sin native-ikon och visat den.
-            if not self._ready.wait(timeout=5.0):
+            if not self._ready.wait(timeout=8.0):
                 self._startup_error = TimeoutError(
-                    "pystray startade inte systemfältsikonen inom 5 sekunder")
+                    "pystray startade inte systemfältsikonen inom 8 sekunder")
             if self._startup_error is not None:
                 session_error("systemfält", self._startup_error)
                 self.stop()
