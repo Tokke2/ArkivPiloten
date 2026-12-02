@@ -186,7 +186,7 @@ def test_filter_checkbox_is_wired_and_translated():
     text = ast.unparse(build)
 
     assert "var_kw_hide_linked" in text
-    assert "Dölj kopplade ord" in text
+    assert "Visa enbart ej kopplade ord" in text
     assert "_toggle_kw_hide_linked" in text
-    assert "Dölj kopplade ord" in P._UI_EN
+    assert "Visa enbart ej kopplade ord" in P._UI_EN
     assert D.DEFAULT_SETTINGS["kw_hide_linked"] is False

@@ -9293,7 +9293,8 @@ _UI_EN = {
     "STÖDORD": "SUPPORT WORDS", "UNDERMAPPAR": "SUBFOLDERS",
     "KOPPLING": "MAPPING", "KOPPLADE STÖDORD": "LINKED SUPPORT WORDS",
     "Använd markerat som standardord": "Use selected as the default word",
-    "Dölj kopplade ord": "Hide linked words",
+    "Visa enbart ej kopplade ord": "Show only unlinked words",
+    "Ange som standardord": "Set as default word",
     "+ Lägg till undermapp…": "+ Add subfolder…",
     "Koppla loss markerat": "Unlink selected", "Klart": "Done",
     "PDF-sortering, enkelt och säkert": "PDF sorting, simply and safely",
@@ -14281,7 +14282,7 @@ class App:
                                                    pady=10)
         self.var_kw_hide_linked = tk.BooleanVar(
             value=bool(self.settings.get("kw_hide_linked", False)))
-        ttk.Checkbutton(bar, text="Dölj kopplade ord",
+        ttk.Checkbutton(bar, text="Visa enbart ej kopplade ord",
                         style="Card.TCheckbutton",
                         variable=self.var_kw_hide_linked,
                         command=self._toggle_kw_hide_linked).grid(
@@ -14323,6 +14324,8 @@ class App:
         self.kw_menu.add_command(label="Ändra vikt…", command=self._kw_weight)
         self.kw_menu.add_command(label="Flytta till annan kategori…",
                                  command=self._kw_move)
+        self.kw_menu.add_command(label="Ange som standardord",
+                                 command=self._kw_set_default)
         self.kw_menu.add_separator()
         self.kw_menu.add_command(label="Ta bort", command=self._kw_remove)
         self.kw_menu.add_command(label="Rensa oanvända ord i kategorin…",
@@ -16305,6 +16308,32 @@ class App:
         self._log(f"Flyttade {len(flyttade)} stödord från \"{name}\" "
                   f"till \"{mål}\"", "info")
         self._refresh_categories(name)
+
+    def _kw_set_default(self) -> None:
+        """Sätt markerat stödord som kategoriens standardord."""
+        name = self._selected_cat()
+        sel = self.kw_tree.selection()
+        if not name or not sel:
+            self.messagebox.showinfo(
+                APP_NAME, "Markera ett stödord först.",
+                parent=self.root)
+            return
+        if len(sel) > 1:
+            self.messagebox.showinfo(
+                APP_NAME, "Markera endast ett stödord att sätta som standardord.",
+                parent=self.root)
+            return
+        cat = self.rules.get(name)
+        if not cat:
+            return
+        word = self.kw_tree.item(sel[0], "values")[0]
+        cat["default_keyword"] = normalize(word)
+        self.rules.save()
+        if hasattr(self, "var_default_keyword"):
+            self.var_default_keyword.set(normalize(word))
+        self._refresh_subfolder_map()
+        self._refresh_keyword_view()
+        self._log(f"Satte '{word}' som standardord i {name}.", "ok")
 
     def _ask_choice(self, titel: str, fråga: str,
                     val: List[str]) -> Optional[str]:
