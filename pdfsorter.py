@@ -14527,16 +14527,20 @@ class App:
                    command=self._cat_map_remove_folder).grid(
                        row=3, column=0, columnspan=2, sticky="ew", pady=(5, 0))
 
+        ttk.Button(map_actions, text="Slå ihop vald mapp med en annan…",
+                   command=self._cat_map_merge_folder).grid(
+                       row=4, column=0, columnspan=2, sticky="ew", pady=(5, 0))
+
         self.var_map_hide_many_words = tk.BooleanVar(value=False)
         ttk.Checkbutton(map_actions, text="Dölj mappar med >3 stödord",
                         style="Card.TCheckbutton",
                         variable=self.var_map_hide_many_words,
                         command=self._refresh_subfolder_map).grid(
-                            row=4, column=0, columnspan=2, sticky="w", pady=(5, 0))
+                            row=5, column=0, columnspan=2, sticky="w", pady=(5, 0))
 
         ttk.Button(map_actions, text="Öppna kopplingsdialog…",
                    command=self._open_subfolder_keyword_editor).grid(
-                       row=5, column=0, columnspan=2, sticky="ew", pady=(5, 0))
+                       row=6, column=0, columnspan=2, sticky="ew", pady=(5, 0))
         self._map_drag_word = ""
         self.kw_tree.bind("<ButtonPress-1>", self._cat_map_drag_start, add="+")
         self.kw_tree.bind("<B1-Motion>", self._cat_map_drag_motion, add="+")
@@ -15162,6 +15166,154 @@ class App:
         self._refresh_subfolder_map()
         self.lbl_subfolder_map_status.configure(
             text=f"Skapade mappen ‘{folder}’ i kategorin {cat['name']}.")
+
+    def _cat_map_merge_folder(self) -> None:
+        """Flytta en hel mapp (och dess undermappar/filer) till en annan mapp i kategorin."""
+        name = self._selected_cat()
+        cat = self.rules.get(name) if name else None
+        tree = getattr(self, "subfolder_map_tree", None)
+        selection = tree.selection() if tree else ()
+        if not cat or not selection:
+            self.lbl_subfolder_map_status.configure(
+                text="Markera först en skapad mapp att flytta i listan till höger.")
+            return
+        folder = str(tree.item(selection[0], "values")[0] or "").strip()
+        folder, error = validate_subfolder_override(folder)
+        if error or not folder:
+            self.lbl_subfolder_map_status.configure(text="Den valda mappen är ogiltig.")
+            return
+
+        alla = self._subfolder_mapping_options(cat)
+        andra = [f for f in alla if f.casefold() != folder.casefold()]
+        if not andra:
+            self.messagebox.showinfo(
+                APP_NAME, "Det finns ingen annan mapp att flytta/slå ihop till i denna kategori.",
+                parent=self.root)
+            return
+
+        mål = self._ask_choice(
+            "Slå ihop mappar",
+            f"Välj vilken mapp '{folder}' ska slås ihop in i (eller bli en undermapp till):", andra)
+        if not mål:
+            return
+
+        mål, _ = validate_subfolder_override(mål)
+        if not mål:
+            return
+
+        if getattr(self, "_rescanning", False):
+            self.messagebox.showinfo(
+                APP_NAME, "Vänta tills pågående omskanning är klar.",
+                parent=self.root)
+            return
+
+        try:
+            moved_pdfs = self._merge_category_mapping_folder(cat, folder, mål)
+        except (OSError, ValueError) as exc:
+            self.messagebox.showerror(
+                APP_NAME, f"Kunde inte slå ihop mappar: {exc}", parent=self.root)
+            return
+
+        # Spara om stödsordskopplingar också till nya mappen
+        mapping = cat.setdefault("subfolder_keyword_map", {})
+        flyttade = 0
+        prefix = folder.casefold() + "/"
+        for word, target in list(mapping.items()):
+            t = str(target).strip()
+            if t.casefold() == folder.casefold():
+                mapping[word] = mål
+                flyttade += 1
+            elif t.casefold().startswith(prefix):
+                # t.ex "faktura/gammal" -> "avtal/gammal"
+                mapping[word] = mål + "/" + t[len(prefix):]
+                flyttade += 1
+
+        self.rules.save()
+        self._refresh_subfolder_map()
+        self.lbl_subfolder_map_status.configure(
+            text=(f"Flyttade mappen '{folder}' in i '{mål}'. "
+                  f"{flyttade} stödord följde med och {len(moved_pdfs)} filer skannas om."))
+        if moved_pdfs:
+            self._start_rescan_files(moved_pdfs, cat["name"])
+
+    def _merge_category_mapping_folder(
+            self, cat: Dict[str, Any], folder: str, target_folder: str) -> List[Path]:
+        """Move folder contents to target_folder, then remove empty source dirs."""
+        output = str(self.settings.get("output_dir", "") or "").strip()
+        if not output:
+            raise ValueError("Välj först en arkivmapp under Start.")
+        root = (Path(output) / safe_folder_name(cat["folder"])).resolve()
+        if not root.is_dir():
+            raise ValueError("Kategorimappen finns inte längre.")
+        base = self._category_subfolder_mapping_base(cat)
+        try:
+            base_parts = list(base.resolve().relative_to(root).parts)
+            base_parts = [part for part in base_parts
+                          if not (len(part) == 4 and part.isdigit())]
+        except (OSError, ValueError):
+            base_parts = []
+        matches = []
+        for directory in root.rglob("*"):
+            if not directory.is_dir():
+                continue
+            try:
+                directory.resolve().relative_to(root)
+                relative = list(directory.relative_to(root).parts)
+            except (OSError, ValueError):
+                continue
+            relative = [part for part in relative
+                        if not (len(part) == 4 and part.isdigit())]
+            if base_parts and relative[:len(base_parts)] == base_parts:
+                relative = relative[len(base_parts):]
+            if "/".join(relative).casefold() == folder.casefold():
+                matches.append(directory)
+        if not matches:
+            # OK, the folder didn't physically exist, just logical merge
+            return []
+
+        # Validate before moving
+        files_by_directory: Dict[Path, List[Path]] = {}
+        for directory in matches:
+            files = []
+            for path in directory.rglob("*"):
+                if path.is_symlink():
+                    raise ValueError("Mappen innehåller en symbolisk länk; inget ändrades.")
+                if path.is_file():
+                    path.resolve().relative_to(root)
+                    files.append(path)
+            files_by_directory[directory] = files
+
+        pdfs: List[Path] = []
+        for directory, files in files_by_directory.items():
+            # For each matched source directory (e.g. 2024/folder), compute its target (e.g. 2024/target_folder)
+            # the target directory should be resolved as root / (year) / target_folder
+            # we can find the exact relative path by replacing the last parts
+            rel = list(directory.relative_to(root).parts)
+            folder_parts = folder.split("/")
+            if rel[-len(folder_parts):] == folder_parts:
+                base_dir = root.joinpath(*rel[:-len(folder_parts)])
+                target_dir = base_dir.joinpath(*target_folder.split("/"))
+                for source in files:
+                    # preserve subfolder structure inside the moved folder
+                    sub = source.relative_to(directory)
+                    target = target_dir / sub
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    final = unique_target(target)
+                    shutil.move(str(source), str(final))
+                    if final.suffix.casefold() == ".pdf":
+                        pdfs.append(final)
+            for child in sorted(directory.rglob("*"),
+                                key=lambda item: len(item.parts), reverse=True):
+                if child.is_dir():
+                    try:
+                        child.rmdir()
+                    except OSError:
+                        pass
+            try:
+                directory.rmdir()
+            except OSError:
+                pass
+        return pdfs
 
     def _cat_map_remove_folder(self) -> None:
         """Remove a created folder while preserving its files and rescanning PDFs."""
