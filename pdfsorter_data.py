@@ -573,6 +573,56 @@ def _read_json(path: Path, default: Any) -> Any:
         return default
     except (json.JSONDecodeError, OSError, UnicodeDecodeError):
         # Trasig fil: SJÄLVLÄKNING - försök först återställa från senaste
+        # bra kopian (.bak), därefter från eventuella backup-mappar
+        # innan vi ger upp och börjar tomt.
+        bak = path.with_name(path.name + ".bak")
+        healed = None
+        if bak.exists():
+            try:
+                with open(bak, "r", encoding="utf-8") as fh:
+                    healed = json.load(fh)
+            except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+                healed = None
+
+        # Djup självläkning: leta i backups/update_* om .bak också var trasig
+        if healed is None:
+            try:
+                backup_dir = config_dir() / "backups"
+                if backup_dir.is_dir():
+                    candidates = sorted(backup_dir.rglob(path.name),
+                                        key=lambda p: p.stat().st_mtime, reverse=True)
+                    for cand in candidates:
+                        if cand.is_file() and cand.stat().st_size > 5:
+                            try:
+                                with open(cand, "r", encoding="utf-8") as fh:
+                                    healed = json.load(fh)
+                                if healed:
+                                    break
+                            except Exception:
+                                pass
+            except Exception:
+                pass
+
+        try:
+            path.replace(path.with_suffix(path.suffix + f".broken-{int(time.time())}"))
+        except OSError:
+            pass
+        if healed is not None:
+            try:
+                _write_json(path, healed)      # återställ huvudfilen
+            except OSError:
+                pass
+            return healed
+        return default
+    try:
+        def _do():
+            with open(path, "r", encoding="utf-8") as fh:
+                return _json_loads(fh.read())
+        return _with_retry(_do)
+    except FileNotFoundError:
+        return default
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+        # Trasig fil: SJÄLVLÄKNING - försök först återställa från senaste
         # bra kopian (.bak) innan vi ger upp och börjar tomt. Den trasiga
         # filen sparas undan som .broken-<tid> så att den kan inspekteras.
         bak = path.with_name(path.name + ".bak")

@@ -3821,6 +3821,19 @@ class SortEngine:
                                 "Individuellt ignorerad (känns igen på innehållet)")
         except Exception:
             pass
+
+        # Stor-fil-vakt: Skyddar mot OOM/frysningar genom att kasta stora filer.
+        try:
+            st = path.stat()
+            # Gräns: 200 MB
+            if st.st_size > 200 * 1024 * 1024:
+                self.log(f"{path.name} är för stor ({st.st_size / 1024 / 1024:.1f} MB).", "err")
+                ext = Extraction(path=Path(str(path)))
+                ext.error = "Filen är för stor för att bearbetas säkert (>200 MB). Dela upp den."
+                return Decision(path, ext, [], "error", ext.error)
+        except OSError:
+            pass
+
         with LogContext("tid", f"analys {path.name}"):
             ext = read_pdf(path, self.settings)
             pdf_diagnostics = list(getattr(ext, "pdf_diagnostics", []) or [])
