@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="folder-back" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+    <linearGradient id="folder-front" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#60a5fa" />
+      <stop offset="100%" stop-color="#2563eb" />
+    </linearGradient>
+    <linearGradient id="plane-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fde047" />
+      <stop offset="100%" stop-color="#f59e0b" />
+    </linearGradient>
+    <linearGradient id="plane-shadow" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#d97706" />
+      <stop offset="100%" stop-color="#9a3412" />
+    </linearGradient>
+    <filter id="soft-shadow" x="-5%" y="-5%" width="110%" height="110%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000000" flood-opacity="0.3" />
+    </filter>
+  </defs>
+
+  <g transform="translate(-15, -45) scale(1.3)">
+      <!-- Folder Back -->
+      <path d="M100 160 C100 144, 112 130, 128 130 H190 C202 130, 212 138, 218 148 L232 170 H384 C400 170, 412 184, 412 200 V360 C412 376, 400 390, 384 390 H128 C112 390, 100 376, 100 360 Z" fill="url(#folder-back)" />
+
+      <!-- Paper / Document -->
+      <rect x="156" y="110" width="220" height="260" rx="12" fill="#ffffff" filter="url(#soft-shadow)" />
+      
+      <!-- PDF Header Accent -->
+      <rect x="180" y="140" width="100" height="24" rx="6" fill="#e11d48" />
+      
+      <!-- Document Lines -->
+      <rect x="180" y="190" width="170" height="18" rx="6" fill="#cbd5e1" />
+      <rect x="180" y="230" width="140" height="18" rx="6" fill="#cbd5e1" />
+      <rect x="180" y="270" width="160" height="18" rx="6" fill="#cbd5e1" />
+
+      <!-- Folder Front -->
+      <path d="M80 230 C80 214, 92 200, 108 200 H404 C420 200, 432 214, 432 230 V370 C432 386, 420 400, 404 400 H108 C92 400, 80 386, 80 370 Z" fill="url(#folder-front)" filter="url(#soft-shadow)" />
+      
+      <!-- Folder Front Highlight -->
+      <path d="M80 230 C80 214, 92 200, 108 200 H404 C420 200, 432 214, 432 230" fill="none" stroke="#bfdbfe" stroke-width="3" opacity="0.6" />
+
+      <!-- Paper Airplane / Pilot Emblem -->
+      <!-- Shadow/Dark fold -->
+      <polygon points="256,230 256,360 360,250" fill="url(#plane-shadow)" />
+      <!-- Left wing -->
+      <polygon points="140,290 256,230 256,360" fill="#fef08a" />
+      <!-- Right wing (main) -->
+      <polygon points="256,230 380,180 256,360" fill="url(#plane-grad)" filter="url(#soft-shadow)" />
+      <!-- Center fold highlight -->
+      <polyline points="256,360 256,230 380,180" fill="none" stroke="#fffbeb" stroke-width="4" opacity="0.8" stroke-linejoin="round" />
+  </g>
+</svg>

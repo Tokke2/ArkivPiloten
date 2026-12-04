@@ -382,18 +382,29 @@ def _icon_simple(S: int = 64):
 #: genvägar, autostart, Utforskaren (via ArkivPiloten.ico), README och
 #: donationssidan. Cachen håller den inladdade 512px-bilden per körning.
 _MASTER_ICON: Any = None
+_TRAY_ICON: Any = None
 _MASTER_ICON_TRIED = False
 
-
-def _master_icon():
-    """Ladda master-ikonen ArkivPiloten.png bredvid den här filen.
-
-    Returnerar en PIL-bild eller None - saknas filen (t.ex. om bara
-    .py-filerna kopierats) ritas ikonen i kod i stället, med samma motiv.
-    """
-    global _MASTER_ICON, _MASTER_ICON_TRIED
-    if _MASTER_ICON_TRIED:
-        return _MASTER_ICON
+def _master_icon(size: int = 256):
+    global _MASTER_ICON, _TRAY_ICON, _MASTER_ICON_TRIED
+    if not _MASTER_ICON_TRIED:
+        _MASTER_ICON_TRIED = True
+        try:
+            from PIL import Image
+            path = Path(__file__).resolve().parent / "ArkivPiloten.png"
+            with Image.open(path) as im:
+                im.load()
+                _MASTER_ICON = im.convert("RGBA")
+            tray_path = Path(__file__).resolve().parent / "ArkivPiloten-tray.png"
+            if tray_path.exists():
+                with Image.open(tray_path) as tm:
+                    tm.load()
+                    _TRAY_ICON = tm.convert("RGBA")
+        except Exception:
+            pass
+    if size <= 32 and _TRAY_ICON is not None:
+        return _TRAY_ICON
+    return _MASTER_ICON
     _MASTER_ICON_TRIED = True
     try:
         from PIL import Image
@@ -427,7 +438,7 @@ def make_icon_image(size: int = 256, active: bool = False,
     if cached is not None:
         return cached.copy()
 
-    master = _master_icon()
+    master = _master_icon(size)
     if master is not None:
         img = master.resize((size, size), Image.LANCZOS)
         if size <= 32:
@@ -4238,8 +4249,8 @@ UPDATE_FILES = (
     "pdfsorter.py", "pdfsorter.pyw", "pdfsorter_data.py",
     "pdfsorter_read.py", "pdfsorter_system.py", "pdfsorter_theme.py",
     "pdfsorter_diag.py",
-    "requirements.txt", "install.sh", "ArkivPiloten.png", "ArkivPiloten.ico",
-    "brand/arkivpiloten-logo.svg", "brand/arkivpiloten-icon.svg",
+    "requirements.txt", "install.sh", "ArkivPiloten.png", "ArkivPiloten.ico", "ArkivPiloten-tray.png",
+    "brand/arkivpiloten-logo.svg", "brand/arkivpiloten-icon.svg", "brand/arkivpiloten-tray.svg",
     "brand/arkivpiloten-print.svg",
     # Engångsuppgraderingen från 1.0.0/1.1.0. Ligger kvar i mappen så att
     # den som behöver den slipper leta.
