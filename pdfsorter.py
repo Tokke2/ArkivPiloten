@@ -14526,9 +14526,17 @@ class App:
         ttk.Button(map_actions, text="Ta bort vald mapp · behåll och skanna filer",
                    command=self._cat_map_remove_folder).grid(
                        row=3, column=0, columnspan=2, sticky="ew", pady=(5, 0))
+
+        self.var_map_hide_many_words = tk.BooleanVar(value=False)
+        ttk.Checkbutton(map_actions, text="Dölj mappar med >3 stödord",
+                        style="Card.TCheckbutton",
+                        variable=self.var_map_hide_many_words,
+                        command=self._refresh_subfolder_map).grid(
+                            row=4, column=0, columnspan=2, sticky="w", pady=(5, 0))
+
         ttk.Button(map_actions, text="Öppna kopplingsdialog…",
                    command=self._open_subfolder_keyword_editor).grid(
-                       row=4, column=0, columnspan=2, sticky="ew", pady=(5, 0))
+                       row=5, column=0, columnspan=2, sticky="ew", pady=(5, 0))
         self._map_drag_word = ""
         self.kw_tree.bind("<ButtonPress-1>", self._cat_map_drag_start, add="+")
         self.kw_tree.bind("<B1-Motion>", self._cat_map_drag_motion, add="+")
@@ -14872,6 +14880,11 @@ class App:
                  for word, target in mapping.items()
                  if str(target).casefold() == folder.casefold()),
                 key=str.casefold)
+            
+            if hasattr(self, "var_map_hide_many_words") and self.var_map_hide_many_words.get():
+                if len(mapped) > 3:
+                    continue
+            
             tree.insert("", "end", iid=f"map-folder-{index}",
                         values=(folder, ", ".join(mapped) or "—"))
         self.lbl_subfolder_map_status.configure(
