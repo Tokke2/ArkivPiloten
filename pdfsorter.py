@@ -41,7 +41,7 @@ appen ändå, utan ikon respektive med Tkinters gråa standardutseende.
 Funktioner
 ----------
 * Flera bevakade inmappar samtidigt
-* Årsmappar - läser dokumentets datum och lägger filen i Pilkington/2025/
+* Årsmappar - läser dokumentets datum och lägger filen i FöretagAB/2025/
 * Kör i systemfältet (systray) med snabbmeny
 * Autostart med operativsystemet
 * Egen ikon, ritad i koden - inga externa bildfiler
@@ -386,7 +386,7 @@ def _ean13_ok(digits: str) -> bool:
 #: Regex för att känna igen starka stödord direkt ur texten, utan att behöva
 #: veta vilken typ de hade när de sparades.
 _STRONG_PATTERNS = (
-    # Blanksteg tillåts: "556033 9086" förekommer i sidfötter och OCR-text.
+    # Blanksteg tillåts: "556000 0000" förekommer i sidfötter och OCR-text.
     # Även "·" och "•" räknas som avskiljare: en del typsnitt och OCR ger
     # dem i stället för bindestreck ("556033·9086").
     ("orgnr", re.compile(r"^\d{6}[-\u2013\u00b7\u2022 ]?\d{4}$")),
@@ -451,7 +451,7 @@ def keyword_strength(text: str) -> str:
 
 
 #: Skiljetecken som får skilja delarna i en identifierare. Samma nummer
-#: skrivs "556033-9086", "556033 9086", "556033–9086" eller "5560339086"
+#: skrivs "556000-0000", "556000 0000", "556000–0000" eller "5560000000"
 #: beroende på avsändare, typsnitt och OCR - och en del typsnitt/OCR ger
 #: "·" eller "•" i stället för bindestreck. Alla ska matcha samma regel.
 _ID_SEP_CHARS = ("-\u2010\u2011\u2012\u2013\u2014\u2212"
@@ -467,7 +467,7 @@ _FLEX_CACHE: Dict[str, bool] = {}
 def _id_groups(text: str) -> List[str]:
     """Dela en identifierare i sina delar, oberoende av skrivsätt.
 
-    "556033-9086", "556033 9086" och "556033–9086" ger alla
+    "556000-0000", "556000 0000" och "556000–0000" ger alla
     ["556033", "9086"]. Ett tiosiffrigt org.nr utan skiljetecken delas i
     6+4 när kontrollsiffran stämmer, och ett VAT-nummer i SE + 6 + 4 + 2.
     """
@@ -495,8 +495,8 @@ def _flexible_id_pattern(text: str) -> Optional[re.Pattern]:
     if not all(re.fullmatch(r"[a-z0-9]+", p) for p in parts):
         return None
     # Bara identifierare som faktiskt är nummer: varje del utom en möjlig
-    # landsprefix i början måste innehålla en siffra. Då blir "556033-9086"
-    # flexibel, medan "pilkington.se" inte kan matcha "Pilkington se
+    # landsprefix i början måste innehålla en siffra. Då blir "556000-0000"
+    # flexibel, medan "FöretagAB.se" inte kan matcha "FöretagAB se
     # bilaga" - en domän ska ha sin punkt.
     if not all(any(ch.isdigit() for ch in p) for p in parts[1:]):
         return None
@@ -530,7 +530,7 @@ class CategoryScore:
     #: stödord -> zon där det hittades ("header", "recipient", ...)
     zones: Dict[str, str] = field(default_factory=dict)
     #: Flersidig matchning: stödord som upprepas på flera sidor, med
-    #: sidantal - "pilkington ×4 sidor". Starkt avsändarbevis.
+    #: sidantal - "FöretagAB ×4 sidor". Starkt avsändarbevis.
     multipage: List[str] = field(default_factory=list)
     #: Rankningsbonus från en säker lärd klassificerare. Påverkar bara
     #: ordningen och marginalen - aldrig beviskraven i _auto_blocker.
@@ -967,8 +967,8 @@ def _header_zone(text: str, max_lines: int = 12, *,
                  _norm_lines: Optional[List[str]] = None) -> str:
     """Brevhuvudet - raderna före mottagarblocket.
 
-    Utan avgränsningen skulle "Fakturaadress: Pilkington" på rad 9 räknas
-    som brevhuvud, och en faktura TILL Pilkington såg ut att komma FRÅN dem.
+    Utan avgränsningen skulle "Fakturaadress: FöretagAB" på rad 9 räknas
+    som brevhuvud, och en faktura TILL FöretagAB såg ut att komma FRÅN dem.
 
     Zonen stängs av tre skäl: mottagarblocket börjar, dokumenttypen
     ("FAKTURA") anges, eller texten övergår i löpande meningar. Det sista
@@ -1111,13 +1111,13 @@ class TextZones:
         mängduppslagning är tusenfalt billigare än en regexsökning.
 
         Undantag: stödord utan `whole_word` kan matcha mitt inne i ett ord
-        ("kington" i "Pilkington") och måste alltid prövas på riktigt.
+        ("kington" i "FöretagAB") och måste alltid prövas på riktigt.
         """
         if not kw.get("whole_word", True):
             return True
         if _is_flexible(kw["text"]):
-            # Delarna kan stå med eller utan skiljetecken ("556033 9086",
-            # "5560339086") - då räcker inte mängduppslagningen, utan
+            # Delarna kan stå med eller utan skiljetecken ("556000 0000",
+            # "5560000000") - då räcker inte mängduppslagningen, utan
             # regexen får avgöra. Sådana stödord är få.
             return True
         delar = _TOKEN_RE.findall(kw["text"])
@@ -1364,7 +1364,7 @@ def score_text(rules: Rules, text: str, filename: str = "",
                 total += 0.5 * conclusive
             # Samradssamträffande (rond 5, bättre matchning): två träffade
             # stödord på SAMMA rad är starkare bevis än spridda träffar -
-            # "Pilkington ... 556033-9086" på en rad är avsändarens egen rad.
+            # "FöretagAB ... 556000-0000" på en rad är avsändarens egen rad.
             # (Zonerna är normaliserade till en rad, så testet körs mot
             # råtextens rader - men normalisera bara en gång per dokument.)
             if len(matched) >= 2:
@@ -2089,8 +2089,8 @@ def _auto_blocker(score: CategoryScore, rules: Rules,
                 f"brevhuvudet, filnamnet eller på en rad med org.nr")
 
     # 5b. Ett ensamt svagt ord mitt i brödtexten är för tunt underlag även
-    # på lägre nivåer. "Vi monterade glas från Pilkington" gör inte
-    # dokumentet till en Pilkington-faktura. Ett org.nr eller en domän
+    # på lägre nivåer. "Vi monterade glas från FöretagAB" gör inte
+    # dokumentet till en FöretagAB-faktura. Ett org.nr eller en domän
     # räcker däremot - sådana nämns inte i förbigående.
     if (t["reject_recipient_only"] and len(score.matched) == 1
             and not score.anchored and not score.has_strong):
@@ -11513,7 +11513,7 @@ class App:
         self.var_year_sub = tk.BooleanVar(
             value=self.settings.get("year_subfolder", True))
         ttk.Checkbutton(db, text="Årsmapp från filens datum (automatiskt, "
-                        "t.ex. Pilkington/2022)",
+                        "t.ex. FöretagAB/2022)",
                         style="Card.TCheckbutton",
                         variable=self.var_year_sub).grid(
             row=3, column=0, columnspan=4, sticky="w", padx=8,
@@ -20108,18 +20108,18 @@ def _self_check() -> int:
         rad(f"namn finns: {namn}", callable(globals().get(namn)))
     # Matchningsregressioner (samma fall som testsuiten):
     regler = Rules()
-    regler.add_keywords("Pilkington", ["pilkington", "glas"], weight=1.0)
+    regler.add_keywords("FöretagAB", ["FöretagAB", "glas"], weight=1.0)
     loptext = Extraction(path=Path("x.pdf"), text=(
-        "Kund AB\nStorgatan 1\n\nVi monterade glas från Pilkington i "
+        "Kund AB\nStorgatan 1\n\nVi monterade glas från FöretagAB i "
         "förra veckan. Deras glas nämns här i text. Detta kommer från Kund AB."))
     rad("bara löptext -> fråga", decide(regler, loptext, dict(DEFAULT_SETTINGS)).status == "ask")
     huvud = Extraction(path=Path("x.pdf"), text=(
-        "Pilkington Sverige AB\nStorgatan 1\n\nFaktura\nVi hänvisar till "
+        "FöretagAB Sverige AB\nStorgatan 1\n\nFaktura\nVi hänvisar till "
         "ert glas och er montering. Belopp att betala inom trettio dagar. Tack!"))
     rad("exakt stödord i avsändarhuvud -> auto", decide(regler, huvud, dict(DEFAULT_SETTINGS)).status == "auto")
     org = next(f"556033908{d}" for d in "0123456789"
                if _luhn_ok(f"556033908{d}"))
-    regler2 = Rules(); regler2.add_keywords("Pilkington", [f"{org[:6]}-{org[6:]}"])
+    regler2 = Rules(); regler2.add_keywords("FöretagAB", [f"{org[:6]}-{org[6:]}"])
     dok = Extraction(path=Path("x.pdf"), text=(
         f"Annan Firma\nRad två\n\nFaktura\nOrg.nr {org[:6]}-{org[6:]}\n" + "Text " * 20))
     rad("exakt org.nr-stödord -> auto", decide(regler2, dok, dict(DEFAULT_SETTINGS)).status == "auto")

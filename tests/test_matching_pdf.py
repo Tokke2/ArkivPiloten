@@ -57,31 +57,31 @@ def _decide(path, rules):
 def test_only_literal_orgnr_support_word_match_can_auto_move(monkeypatch, tmp_path):
     """Två kategoriexklusiva stödord + 100 manuella val; varianter granskas."""
     monkeypatch.setattr(P, "load_history", lambda: [
-        {"category": "Pilkington", "decided_by": "user",
+        {"category": "FöretagAB", "decided_by": "user",
          "source": f"/inbox/manual-{i}.pdf"} for i in range(100)])
     rules = _rules(tmp_path, [{
-        "name": "Pilkington", "folder": "Pilkington",
-        "keywords": [{"text": "556033-9086", "weight": 1.0},
-                     {"text": "Pilkington Sverige", "weight": 1.0}],
+        "name": "FöretagAB", "folder": "FöretagAB",
+        "keywords": [{"text": "556000-0000", "weight": 1.0},
+                     {"text": "FöretagAB Sverige", "weight": 1.0}],
     }])
     # Fyra skrivsätt, inklusive "·" som en del typsnitt/OCR ger i
     # stället för bindestreck.
-    for i, orgnr in enumerate(("556033-9086", "556033 9086",
-                               "556033·9086", "5560339086")):
+    for i, orgnr in enumerate(("556000-0000", "556000 0000",
+                               "556033·9086", "5560000000")):
         path = _pdf(tmp_path / f"faktura{i}.pdf", [
-            "Pilkington Sverige AB",
+            "FöretagAB Sverige AB",
             "Glasgatan 1, 123 45 Stockholm",
-            f"Org.nr {orgnr}  VAT SE556033908601",
+            f"Org.nr {orgnr}  VAT SE556000000001",
             "Faktura",
             "Fakturanummer 4711",
             FILLER,
         ])
         d = _decide(path, rules)
-        if orgnr == "556033-9086":
+        if orgnr == "556000-0000":
             assert d.status == "auto", (orgnr, d.reason)
         else:
             assert d.status == "ask", (orgnr, d.reason)
-        assert d.best.name == "Pilkington"
+        assert d.best.name == "FöretagAB"
 
 
 def test_year_or_date_alone_never_files_a_document(tmp_path):
@@ -102,13 +102,13 @@ def test_year_or_date_alone_never_files_a_document(tmp_path):
 
 def test_company_only_in_recipient_block_is_not_the_sender(tmp_path):
     rules = _rules(tmp_path, [{
-        "name": "Pilkington", "folder": "Pilkington",
-        "keywords": [{"text": "pilkington", "weight": 2.0}],
+        "name": "FöretagAB", "folder": "FöretagAB",
+        "keywords": [{"text": "FöretagAB", "weight": 2.0}],
     }])
     path = _pdf(tmp_path / "kund.pdf", [
         "Glasmästeri Norden AB",
         "Faktura 778",
-        "Kund: Pilkington Sverige AB",
+        "Kund: FöretagAB Sverige AB",
         "Leveransadress: Glasgatan 1",
         FILLER,
     ])
@@ -132,15 +132,15 @@ def test_year_is_not_reported_as_a_strong_evidence(tmp_path):
 def test_correction_teaches_the_wrong_category_to_back_off(tmp_path):
     """Rättelse -> ordet väger mindre -> nästa liknande fil frågar i stället."""
     rules = _rules(tmp_path, [
-        {"name": "Pilkington", "folder": "Pilkington",
+        {"name": "FöretagAB", "folder": "FöretagAB",
          "keywords": [{"text": "glas", "weight": 1.0}]},
         {"name": "Annat", "folder": "Annat", "keywords": []},
     ])
     path = _pdf(tmp_path / "fel.pdf", ["Glas och glasmästeri", FILLER])
     före = _decide(path, rules)
-    assert före.best is not None and före.best.name == "Pilkington"
+    assert före.best is not None and före.best.name == "FöretagAB"
 
     # Användaren rättar filen till "Annat" - då registreras avvisandet.
-    rules.register_reject("Pilkington", före.best.matched)
+    rules.register_reject("FöretagAB", före.best.matched)
     efter = _decide(path, rules)
     assert not efter.scores or efter.scores[0].score < före.best.score

@@ -163,12 +163,12 @@ def test_extraction_combined_memoizes_and_invalidates():
         path=Path("faktura.pdf"),
         text="Del A",
         filename_text="faktura",
-        metadata={"Author": "Pilkington"},
+        metadata={"Author": "FöretagAB"},
     )
     c1 = ext.combined
     c2 = ext.combined
     assert c1 is c2
-    assert "faktura" in c1 and "Del A" in c1 and "Pilkington" in c1
+    assert "faktura" in c1 and "Del A" in c1 and "FöretagAB" in c1
 
     ext.text = "Del B"  # same length still invalidates cache
     c3 = ext.combined
@@ -218,14 +218,14 @@ def test_ocr_high_quality_early_exit_and_low_conf_fallback(monkeypatch):
 
     def high_conf_pass(_img, _langs, cfg, _pt):
         calls.append(cfg)
-        return (94.0, "Faktura 556033-9086 Pilkington " * 6)
+        return (94.0, "Faktura 556000-0000 FöretagAB " * 6)
 
     monkeypatch.setattr(R, "_ocr_pass", high_conf_pass)
     text, conf, _pages = R._run_ocr_detailed(
         Path("scan.pdf"), max_pages=1, language="swe+eng", quality="high")
     assert calls == ["--oem 1 --psm 3"]
     assert conf > 90.0
-    assert "Pilkington" in text
+    assert "FöretagAB" in text
     assert img1.closed
 
     # Case 2: Moderate confidence on first pass runs extra passes without upscale
@@ -276,7 +276,7 @@ def test_zones_cache_list_pdfs_exclude_and_text_cache_eviction(tmp_path):
 
     ext = P.Extraction(
         path=tmp_path / "faktura_123.pdf",
-        text="Pilkington Automotive\nOrg.nr 556033-9086\nAtt: Kund AB\n",
+        text="FöretagAB Automotive\nOrg.nr 556000-0000\nAtt: Kund AB\n",
         filename_text="faktura_123",
     )
     z1 = P._zones_for(ext.combined, ext.filename_text, ext.page_header, ext.page_footer)

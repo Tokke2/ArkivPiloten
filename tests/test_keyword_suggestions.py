@@ -115,12 +115,12 @@ def test_barcode_and_qr_strong_identities_are_parsed_and_ranked(
 
     # 1. Payload parsing for Swedish invoice QR JSON, URL QR, and Code128/EAN
     tokens = R.parse_barcode_payloads([
-        ("QRCODE", '{"uqr":1,"nme":"Nordisk Glas AB","cid":"556033-9086","iref":"INV-771"}'),
+        ("QRCODE", '{"uqr":1,"nme":"Nordisk Glas AB","cid":"556000-0000","iref":"INV-771"}'),
         ("QRCODE", "https://pay.nordiskglas.se/faktura/991"),
         ("EAN13", "7310865001818"),
     ])
-    assert "556033-9086" in tokens
-    assert "qr:556033-9086" in tokens
+    assert "556000-0000" in tokens
+    assert "qr:556000-0000" in tokens
     assert "Nordisk Glas AB" in tokens
     assert "pay.nordiskglas.se" in tokens
     assert "7310865001818" in tokens
@@ -146,7 +146,7 @@ def test_barcode_and_qr_strong_identities_are_parsed_and_ranked(
     assert R.KIND_INFO["barcode"][0] == 3.0
 
     # 4. Strong ID matching recognizes qr:/barcode: and GS1-valid EAN-13 only
-    assert P.keyword_strength("qr:556033-9086") == "barcode"
+    assert P.keyword_strength("qr:556000-0000") == "barcode"
     assert P.keyword_strength("barcode:INV-771") == "barcode"
     assert P.keyword_strength("7310865001818") == "barcode"  # valid EAN-13
     assert P.keyword_strength("7310865001819") == ""         # bad check digit

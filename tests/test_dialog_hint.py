@@ -19,7 +19,7 @@ def _dialog():
     label = _Label()
     return SimpleNamespace(
         _combo_hint_lbl=label,
-        _all_categories=["Pilkington", "PARKERINGEN AYGSINN", "Utrymningsplan"],
+        _all_categories=["FöretagAB", "PARKERINGEN AYGSINN", "Utrymningsplan"],
     ), label
 
 

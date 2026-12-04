@@ -394,7 +394,7 @@ class Extraction:
             return self._combined_cache_val
         # Radbrytning mellan fälten, inte mellanslag. Med mellanslag flyter
         # titelns sista ord ihop med författarens första, och regexen för
-        # firmanamn hittar "Pilkington Pilkington Sverige AB" - ett namn
+        # firmanamn hittar "FöretagAB FöretagAB Sverige AB" - ett namn
         # som inte finns i dokumentet.
         # Metadata som redan ingår i brödtexten hoppas över - annars
         # dubbelräknas t.ex. titeln i matchningen (korrekthet/design).
@@ -564,8 +564,8 @@ _CLEAN_NL_RE = re.compile(r"\n{3,}")
 
 def _clean(text: str) -> str:
     text = (text or "").replace("\u00ad", "").replace("\x00", " ")
-    # Avstavning över radbrytning läks ihop: "Pilkington-\nSverige AB" blir
-    # "Pilkington Sverige AB" - annars tappar matchningen firmanamnet.
+    # Avstavning över radbrytning läks ihop: "FöretagAB-\nSverige AB" blir
+    # "FöretagAB Sverige AB" - annars tappar matchningen firmanamnet.
     text = _CLEAN_HYPHEN_RE.sub(r"\1 ", text)
     text = _CLEAN_HSPACE_RE.sub(" ", text)
     return _CLEAN_NL_RE.sub("\n\n", text).strip()
@@ -919,7 +919,7 @@ _OCR_DIGIT_FIX = str.maketrans({"O": "0", "o": "0", "I": "1", "l": "1"})
 def denoise_numbers(text: str) -> str:
     """Byt ut vanliga OCR-förväxlingar (O/0, I/l/1) i sifferdominerade runor.
 
-    '556O33-9O86' -> '556033-9086'. Det här är grunden för den
+    '556O33-9O86' -> '556000-0000'. Det här är grunden för den
     brus-toleranta matchningen (REQ-N6): zonerna söker både på original-
     texten och på den avbrusade kopian, så en enda felskannad bokstav
     förstör inte längre ett starkt bevis.
@@ -1900,7 +1900,7 @@ _EMAIL = re.compile(r"\b[\w.+-]+@([\w-]+\.[\w.-]+)\b", re.I)
 _URL = re.compile(r"\b(?:https?://)?(?:www\.)([\w-]+\.[\w.-]{2,})\b", re.I)
 #: Firmanamn med bolagsändelse. Mellanrummen är [ \t]+ och inte \s+ -
 #: annars sträcker sig träffen över radbrytningar och slår ihop två
-#: fristående namn till ett: "Anna Lindqvist\n\nPilkington Sverige AB".
+#: fristående namn till ett: "Anna Lindqvist\n\nFöretagAB Sverige AB".
 _COMPANY = re.compile(
     r"\b([A-ZÅÄÖØÆ][\wÅÄÖåäöØæé&.\-]{1,24}(?:[ \t]+[A-ZÅÄÖØÆ0-9][\wÅÄÖåäöØæé&.\-]{0,24}){0,3})"
     r"[ \t]+(AB|Ab|ab|AS|A/S|ASA|Oy|Oyj|ApS|GmbH|AG|Ltd|Limited|LLC|Inc|BV|B\.V\.|NV|SA|SAS|SpA|KB|HB|Corp)\b")
@@ -2250,8 +2250,8 @@ def _sender_lines(text: str, max_lines: int = 6) -> List[str]:
             continue
         # På tvåspaltiga sidor hamnar högerspaltens "FAKTURA 4471" på
         # samma rad som firmanamnet. Klipp där dokumenttypen börjar, så
-        # att stödordet blir "Pilkington Sverige AB" och inte
-        # "Pilkington Sverige AB FAKTURA 4471".
+        # att stödordet blir "FöretagAB Sverige AB" och inte
+        # "FöretagAB Sverige AB FAKTURA 4471".
         ord_ = line.split()
         for i, w in enumerate(ord_):
             if i and normalize(w).strip(":.,") in _DOC_TYPE_WORDS:
@@ -2423,7 +2423,7 @@ def suggest_keywords(text: str, filename: str = "", limit: int = 25,
         add(name, "caps")   # även utan bolagsändelse
 
     # -- företagsnamn utan bolagsändelse vid identitetsrad (rond 4) ------
-    # "Pilkington Sverige" raden över "Org.nr 556033-9086" är nästan säkert
+    # "FöretagAB Sverige" raden över "Org.nr 556000-0000" är nästan säkert
     # avsändaren, även utan AB. Tidigare fångades bara namn med bolagsändelse.
     lines = text.splitlines()
     for i, line in enumerate(lines[:60]):
@@ -2440,7 +2440,7 @@ def suggest_keywords(text: str, filename: str = "", limit: int = 25,
                     add(name, "company")
                 break
             # Titelfallsrad utan bolagsändelse: 1-4 ord, versalstart, inga
-            # siffror, ingen adress - t.ex. "Pilkington Sverige".
+            # siffror, ingen adress - t.ex. "FöretagAB Sverige".
             words = cand_line.split()
             if (1 <= len(words) <= 4 and not re.search(r"\d", cand_line)
                     and not _ADDRESS_HINT.search(cand_line)
@@ -2454,7 +2454,7 @@ def suggest_keywords(text: str, filename: str = "", limit: int = 25,
     for m in _ALLCAPS.finditer(hay):
         namn = m.group(1)
         # Ett versalord som redan ingår i ett hittat företagsnamn tillför
-        # inget eget - "PILKINGTON" när "Pilkington Sverige AB" finns.
+        # inget eget - "PILKINGTON" när "FöretagAB Sverige AB" finns.
         add(namn, "caps")
 
     # -- produkt- och egennamn i löptexten -------------------------------
@@ -2560,7 +2560,7 @@ def guess_category_name(candidates: List[Candidate]) -> str:
 
     Företagsnamn går före versalord, som går före domäner. Dokumenttyper
     ("Ritning"), rena koder ("A2-114") och stoppord hoppas över - en mapp
-    ska heta "Pilkington", inte "Ritning".
+    ska heta "FöretagAB", inte "Ritning".
     """
     def pretty(raw: str) -> str:
         words = []

@@ -128,14 +128,14 @@ def test_extract_highlight_terms_and_excerpt_windowing():
                        kind="company", score=4.0, count=2)
     best = SimpleNamespace(matched=["Elbolaget", "elbolaget", "Faktura"])
     strong = SimpleNamespace(
-        text="Elbolaget AB " + ("lorem ipsum dolor " * 30) + "556033-9086 slutet",
-        strong_ids=[{"kind": "orgnr", "value": "556033-9086"}],
+        text="Elbolaget AB " + ("lorem ipsum dolor " * 30) + "556000-0000 slutet",
+        strong_ids=[{"kind": "orgnr", "value": "556000-0000"}],
     )
     decision = SimpleNamespace(best=best, extraction=strong)
     terms = P._extract_highlight_terms(decision, [cand])
     term_map = {t.lower(): kind for t, kind in terms}
     assert term_map["elbolaget"] == "keyword"
-    assert term_map["556033-9086"] == "strong"
+    assert term_map["556000-0000"] == "strong"
 
     excerpt, spans = P._build_highlighted_excerpt(strong.text, terms, max_chars=260)
     assert excerpt
@@ -172,13 +172,13 @@ def test_pymupdf_search_for_collects_normalized_hit_boxes(tmp_path):
     pdf_path = tmp_path / "faktura.pdf"
     doc = fitz.open()
     page = doc.new_page(width=595, height=842)
-    page.insert_text((72, 120), "Pilkington Automotive Sverige AB\nOrg.nr 556033-9086")
+    page.insert_text((72, 120), "FöretagAB Automotive Sverige AB\nOrg.nr 556000-0000")
     doc.save(str(pdf_path))
     doc.close()
 
     with fitz.open(str(pdf_path)) as doc:
         p = doc[0]
-        rects = p.search_for("Pilkington")
+        rects = p.search_for("FöretagAB")
         assert rects
         pw, ph = float(p.rect.width or 1.0), float(p.rect.height or 1.0)
         box = (rects[0].x0 / pw, rects[0].y0 / ph, rects[0].x1 / pw, rects[0].y1 / ph)
@@ -199,7 +199,7 @@ def test_review_dialog_prev_show_draws_highlight_overlay(monkeypatch):
     dlg = object.__new__(P.ReviewDialog)
     base = Image.new("RGB", (400, 500), "white")
     dlg._prev_pil = [base]
-    dlg._prev_hit_boxes = [[(0.15, 0.20, 0.55, 0.28, "strong", "556033-9086")]]
+    dlg._prev_hit_boxes = [[(0.15, 0.20, 0.55, 0.28, "strong", "556000-0000")]]
     dlg._prev_page = 0
     dlg._prev_rotation = 0
     dlg._prev_pages = []
@@ -278,11 +278,11 @@ def test_jump_to_keyword_rule_selects_category_and_unhides_linked():
 
     def reveal_linked():
         if not app.var_kw_hide_linked.val:
-            app.kw_tree.rows["r2"] = ("556033-9086",)
+            app.kw_tree.rows["r2"] = ("556000-0000",)
 
     app._toggle_kw_hide_linked = reveal_linked
 
-    found = P.App.jump_to_keyword_rule(app, "Fakturor", "556033-9086")
+    found = P.App.jump_to_keyword_rule(app, "Fakturor", "556000-0000")
     assert found is True
     assert app.nb.selected == "TAB_CATS"
     assert app.var_cat_select.val == "Fakturor"

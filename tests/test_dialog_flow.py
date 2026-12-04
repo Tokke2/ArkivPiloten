@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pdfsorter as P
 
-NAMES = ["Pilkington", "CALL", "CASE OF FIRE", "EVACUATE",
+NAMES = ["FöretagAB", "CALL", "CASE OF FIRE", "EVACUATE",
          "FARA RÅDA", "PARKERINGEN AYGSINN", "RESCUE",
          "Utrymningsplan", "Utrymningsplan 2"]
 
@@ -250,10 +250,10 @@ def test_typing_p_filters_names_without_stealing_entry_focus():
     stub = _Stub()
     stub.combo.text = ""
     _type(stub, "p")
-    assert stub.combo["values"] == ["Pilkington", "PARKERINGEN AYGSINN"]
+    assert stub.combo["values"] == ["FöretagAB", "PARKERINGEN AYGSINN"]
     assert stub.mode.get() == "existing"
     assert stub.posted == []                  # skriva öppnar inte native popdown
-    assert stub.suggestions == ["Pilkington", "PARKERINGEN AYGSINN"]
+    assert stub.suggestions == ["FöretagAB", "PARKERINGEN AYGSINN"]
     assert stub.combo._ta_seed == "p"
 
 
@@ -261,31 +261,31 @@ def test_typing_p_i_l_keeps_narrowing_to_pil():
     stub = _Stub()
     stub.combo.text = ""
     _type(stub, "p")
-    assert stub.combo["values"] == ["Pilkington", "PARKERINGEN AYGSINN"]
+    assert stub.combo["values"] == ["FöretagAB", "PARKERINGEN AYGSINN"]
     _type(stub, "il")
-    assert stub.combo["values"] == ["Pilkington"]
-    assert stub.suggestions == ["Pilkington"]
+    assert stub.combo["values"] == ["FöretagAB"]
+    assert stub.suggestions == ["FöretagAB"]
     assert stub.combo._ta_seed == "pil"
 
 
 def test_typing_in_open_popup_filters_without_closing_it():
     stub = _Stub()
     stub.popdown_open = True
-    stub.combo.text = "Pilkington"
+    stub.combo.text = "FöretagAB"
     stub.combo._replace_on_type = True
 
     for ch in "pil":
         assert stub._combo_popup_keypress(ch, ch, "0") == "break"
 
     assert stub.combo.get() == "pil"
-    assert stub.combo["values"] == ["Pilkington"]
+    assert stub.combo["values"] == ["FöretagAB"]
     assert stub.suggestions == []
     assert stub.popdown_open is True
     assert stub.unposted == 0
 
     stub._combo_popup_keypress("", "BackSpace", "0")
     assert stub.combo.get() == "pi"
-    assert stub.combo["values"] == ["Pilkington"]
+    assert stub.combo["values"] == ["FöretagAB"]
     assert stub.popdown_open is True
 
 
@@ -309,7 +309,7 @@ def test_enter_picks_the_unique_hit_and_restores_the_list():
     stub.combo.text = ""
     _type(stub, "pil")
     stub._combo_pick(_key("Return"))
-    assert stub.combo.get() == "Pilkington"
+    assert stub.combo.get() == "FöretagAB"
     assert stub.combo["values"] == NAMES     # hela listan tillbaka
     assert stub.mode.get() == "existing"
     assert stub.new_entry.text == ""
@@ -416,7 +416,7 @@ def test_escape_restores_the_full_list():
 
 def test_arrow_up_walks_the_full_list():
     stub = _Stub()
-    stub.combo.set("Pilkington")
+    stub.combo.set("FöretagAB")
     assert stub._combo_navigate(_key("Up")) == "break"
     assert stub.combo.get() == NAMES[-1]     # sista posten, cykliskt
     assert stub._combo_navigate(_key("Up")) == "break"
@@ -425,7 +425,7 @@ def test_arrow_up_walks_the_full_list():
 
 def test_focus_shows_caret_without_selecting_the_whole_folder_name():
     stub = _Stub()
-    stub.combo.set("Pilkington")
+    stub.combo.set("FöretagAB")
     stub._combo_focus_in(_key("FocusIn"))
     assert ("selection_range", 0, "end") not in stub.combo.tk.calls
     assert ("icursor", "end") in stub.combo.tk.calls
@@ -434,7 +434,7 @@ def test_focus_shows_caret_without_selecting_the_whole_folder_name():
 
 def test_first_typed_character_replaces_a_preselected_folder():
     stub = _Stub()
-    stub.combo.set("Pilkington")
+    stub.combo.set("FöretagAB")
     stub.combo._replace_on_type = True
 
     stub._combo_prepare_search(_key("L", "l"))

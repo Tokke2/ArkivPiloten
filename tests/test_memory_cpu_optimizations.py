@@ -21,7 +21,7 @@ def test_normalize_fast_path_matches_unicode_reference():
         "   \t\n  ",
         "Simple ASCII 123-456\r\n  LINE TWO\t",
         "ÅÄÖ åäö é É cafe\u0301 ﬁle\u00a0name",
-        "Org.nr:\u00a0556033-9086   BELOPP  1\u00a0250,00 kr\n",
+        "Org.nr:\u00a0556000-0000   BELOPP  1\u00a0250,00 kr\n",
     ]
     for sample in samples:
         assert R.normalize(sample) == _ref_normalize(sample)
@@ -104,7 +104,7 @@ def test_text_cache_trim_to_and_zones_byte_limit(tmp_path):
     assert len(cache._data) == 3
 
     P._clear_zones_cache()
-    P._zones_for("Acme AB\nOrg.nr 556033-9086", "faktura.pdf", "", "")
+    P._zones_for("Acme AB\nOrg.nr 556000-0000", "faktura.pdf", "", "")
     assert P._ZONES_CACHE_BYTES > 0
     P.TEXT_CACHE.clear()
     assert P._ZONES_CACHE_BYTES == 0

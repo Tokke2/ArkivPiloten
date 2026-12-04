@@ -1895,11 +1895,11 @@ def build_matching_report(days: int = 10) -> str:
 #: Mallar för undermapp under kategorin. Nyckeln sparas i rules.json.
 SUBFOLDER_TEMPLATES: List[Tuple[str, str]] = [
     ("", "Ingen undermapp"),
-    ("{år}", "År:  Pilkington/2025/"),
-    ("{år}/{månad}", "År och månad:  Pilkington/2025/03/"),
-    ("{år}-{månad}", "År-månad:  Pilkington/2025-03/"),
-    ("{år}/{månadsnamn}", "År och månadsnamn:  Pilkington/2025/03 mars/"),
-    ("{kvartal}", "Kvartal:  Pilkington/2025-K1/"),
+    ("{år}", "År:  FöretagAB/2025/"),
+    ("{år}/{månad}", "År och månad:  FöretagAB/2025/03/"),
+    ("{år}-{månad}", "År-månad:  FöretagAB/2025-03/"),
+    ("{år}/{månadsnamn}", "År och månadsnamn:  FöretagAB/2025/03 mars/"),
+    ("{kvartal}", "Kvartal:  FöretagAB/2025-K1/"),
 ]
 
 _MONTH_NAMES_SV = ("", "januari", "februari", "mars", "april", "maj", "juni",
@@ -2095,7 +2095,7 @@ def _check() -> int:
                 fel += 1
 
         # -- mappnamn --
-        prov = [("Pilkington", "Pilkington"), ("A/B:C", "A-B-C"),
+        prov = [("FöretagAB", "FöretagAB"), ("A/B:C", "A-B-C"),
                 ("CON", "_CON"), ("  x  ", "x"), ("", "Osorterat"),
                 # inledande punkter strippas - "../" kan aldrig bli kvar
                 ("../etc", "-etc")]
@@ -2108,19 +2108,19 @@ def _check() -> int:
 
         # -- regler tur och retur --
         r = Rules(path=rot / "r.json")
-        r.add_keywords("Pilkington", ["pilkington", "556033-9086"], weight=2.0)
+        r.add_keywords("FöretagAB", ["FöretagAB", "556000-0000"], weight=2.0)
         r.save()
         igen = Rules.load(rot / "r.json")
-        if igen.names() != ["Pilkington"]:
+        if igen.names() != ["FöretagAB"]:
             print(f"  FEL kategorier efter omlasning: {igen.names()}")
             fel += 1
-        if len(igen.get("Pilkington")["keywords"]) != 2:
+        if len(igen.get("FöretagAB")["keywords"]) != 2:
             print("  FEL stodorden overlevde inte sparningen")
             fel += 1
 
         # -- namnbyte far inte krocka med en annan kategori --
         r.add_keywords("Nordfrakt", ["nordfrakt"])
-        if r.rename_category("Nordfrakt", "Pilkington"):
+        if r.rename_category("Nordfrakt", "FöretagAB"):
             print("  FEL namnbyte till befintligt kategorinamn tillats")
             fel += 1
         if not r.rename_category("Nordfrakt", "Nordfrakt AB"):
@@ -2151,15 +2151,15 @@ def _check() -> int:
         (rot / "in").mkdir()
         (rot / "in" / "a.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
         ok, msg, mal = place_file(rot / "in" / "a.pdf", rot / "ut",
-                                  "Pilkington", subfolder="2025")
-        if not ok or not (rot / "ut" / "Pilkington" / "2025" / "a.pdf").exists():
+                                  "FöretagAB", subfolder="2025")
+        if not ok or not (rot / "ut" / "FöretagAB" / "2025" / "a.pdf").exists():
             print(f"  FEL place_file med undermapp: {msg}")
             fel += 1
 
         # -- namnkrock --
         (rot / "in" / "a.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
         ok, msg, mal2 = place_file(rot / "in" / "a.pdf", rot / "ut",
-                                   "Pilkington", subfolder="2025")
+                                   "FöretagAB", subfolder="2025")
         if not ok or mal2 is None or mal2.name != "a (2).pdf":
             print(f"  FEL namnkrock gav {mal2.name if mal2 else msg}")
             fel += 1
@@ -2249,19 +2249,19 @@ def _check() -> int:
         # med en handelse ska kategorin raknas in i rapporten
         append_history({
             "time": now_iso(), "action": "move", "source": "in/a.pdf",
-            "target": "ut/Pilkington/2025/a.pdf", "category": "Pilkington",
+            "target": "ut/FöretagAB/2025/a.pdf", "category": "FöretagAB",
             "score": 3.2, "runner_up": {"category": "Nordfrakt", "score": 1.0},
-            "matched": ["pilkington"], "used_ocr": False,
+            "matched": ["FöretagAB"], "used_ocr": False,
             "decided_by": "auto", "learned": False,
             "date": "2025-03-14", "date_source": "label", "subfolder": "2025",
         })
         md2 = build_matching_report(10)
-        if "| Pilkington | 1 |" not in md2:
+        if "| FöretagAB | 1 |" not in md2:
             print("  FEL rapporten tog inte med den sorterade filen")
             fel += 1
         # naiv tidsstämpel (utan zon) i historiken ska inte krascha
         append_history({"time": "2026-08-26T09:00:00",
-                        "category": "Pilkington", "decided_by": "user",
+                        "category": "FöretagAB", "decided_by": "user",
                         "score": 1.0, "runner_up": "trasig-icke-dict"})
         md3 = build_matching_report(10)
         if not md3.startswith("# ArkivPiloten"):

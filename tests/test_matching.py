@@ -6,8 +6,8 @@ Tre saker prövas, alla utan Tkinter:
 1. Bara riktiga identifierare får räknas som starka bevis. Årtal, datum,
    belopp och versionsnummer är vardagsmat och får aldrig kringgå
    beviskraven i _auto_blocker.
-2. Samma nummer matchar oavsett skiljetecken - "556033-9086",
-   "556033 9086", "5560339086" och "556033–9086" är samma organisation.
+2. Samma nummer matchar oavsett skiljetecken - "556000-0000",
+   "556000 0000", "5560000000" och "556000–0000" är samma organisation.
 3. Ett stödord som lett fel väger mindre nästa gång, och den lärda
    klassificeraren får negativa bevis av användarens korrigeringar.
 """
@@ -21,7 +21,7 @@ import pdfsorter as P
 from pdfsorter_data import Rules
 
 
-def _rules(tmp_path, words, name="Pilkington"):
+def _rules(tmp_path, words, name="FöretagAB"):
     data = {"categories": [{
         "name": name, "folder": name,
         "keywords": [{"text": w, "weight": 1.0} for w in words],
@@ -37,12 +37,12 @@ def test_years_dates_amounts_and_versions_are_not_strong():
 
 
 def test_real_identifiers_are_still_strong():
-    assert P.keyword_strength("556033-9086") == "orgnr"
-    assert P.keyword_strength("556033 9086") == "orgnr"
-    assert P.keyword_strength("SE556033908601") == "vat"
+    assert P.keyword_strength("556000-0000") == "orgnr"
+    assert P.keyword_strength("556000 0000") == "orgnr"
+    assert P.keyword_strength("SE556000000001") == "vat"
     assert P.keyword_strength("031-1234") == "giro"
-    assert P.keyword_strength("pilkington.se") == "domain"
-    assert P.keyword_strength("www.pilkington.co.uk") == "domain"
+    assert P.keyword_strength("FöretagAB.se") == "domain"
+    assert P.keyword_strength("www.FöretagAB.co.uk") == "domain"
     assert P.keyword_strength("IF26") == "kod"
     assert P.keyword_strength("AB-1200") == "kod"
 
@@ -54,58 +54,58 @@ def test_ten_digits_with_bad_checksum_is_not_strong():
 
 # -- 2. samma identifierare i alla format ----------------------------------
 def test_orgnr_matches_every_separator_style():
-    pat = P._cached_pattern({"text": "556033-9086", "whole_word": True})
-    for text in ("556033-9086", "556033 9086", "5560339086", "556033–9086"):
+    pat = P._cached_pattern({"text": "556000-0000", "whole_word": True})
+    for text in ("556000-0000", "556000 0000", "5560000000", "556000–0000"):
         assert pat.search(P.normalize(text)), text
 
 
 def test_orgnr_written_without_separator_matches_dashed_text():
-    pat = P._cached_pattern({"text": "5560339086", "whole_word": True})
-    assert pat.search("556033-9086")
-    assert pat.search("556033 9086")
+    pat = P._cached_pattern({"text": "5560000000", "whole_word": True})
+    assert pat.search("556000-0000")
+    assert pat.search("556000 0000")
 
 
 def test_flexible_identifier_keeps_word_boundaries():
-    pat = P._cached_pattern({"text": "556033-9086", "whole_word": True})
-    assert not pat.search("9556033-9086")
-    assert not pat.search("556033-90860")
+    pat = P._cached_pattern({"text": "556000-0000", "whole_word": True})
+    assert not pat.search("9556000-0000")
+    assert not pat.search("556000-00000")
 
 
 def test_vat_matches_spaced_and_compact_forms():
-    pat = P._cached_pattern({"text": "SE556033908601", "whole_word": True})
-    assert pat.search(P.normalize("se 556033 9086 01"))
-    assert pat.search(P.normalize("SE556033908601"))
+    pat = P._cached_pattern({"text": "SE556000000001", "whole_word": True})
+    assert pat.search(P.normalize("se 556000 0000 01"))
+    assert pat.search(P.normalize("SE556000000001"))
 
 
 def test_ordinary_words_are_not_flexible():
-    assert not P._is_flexible("pilkington")
+    assert not P._is_flexible("FöretagAB")
     assert not P._is_flexible("saint-gobain")
     assert not P._is_flexible("utrymningsplan")
 
 
 def test_middle_dot_is_accepted_as_separator():
     # En del typsnitt och OCR ger "·" i stället för bindestreck.
-    pat = P._cached_pattern({"text": "556033-9086", "whole_word": True})
+    pat = P._cached_pattern({"text": "556000-0000", "whole_word": True})
     assert pat.search(P.normalize("556033·9086"))
     assert pat.search(P.normalize("556033•9086"))
     assert P.keyword_strength("556033·9086") == "orgnr"
 
 
 def test_domain_keeps_its_dot():
-    # En domän får inte bli flexibel - då kunde "Pilkington se bilaga"
-    # matcha "pilkington.se".
-    assert not P._is_flexible("pilkington.se")
-    pat = P._cached_pattern({"text": "pilkington.se", "whole_word": True})
-    assert not pat.search(P.normalize("Pilkington se bilaga"))
-    assert pat.search(P.normalize("se www.pilkington.se")[3:])
+    # En domän får inte bli flexibel - då kunde "FöretagAB se bilaga"
+    # matcha "FöretagAB.se".
+    assert not P._is_flexible("FöretagAB.se")
+    pat = P._cached_pattern({"text": "FöretagAB.se", "whole_word": True})
+    assert not pat.search(P.normalize("FöretagAB se bilaga"))
+    assert pat.search(P.normalize("se www.FöretagAB.se")[3:])
 
 
 def test_score_text_matches_orgnr_in_the_identity_zone(tmp_path):
-    rules = _rules(tmp_path, ["556033-9086"])
-    text = "Pilkington Sverige AB\nOrg.nr 556033 9086\nFaktura 123"
+    rules = _rules(tmp_path, ["556000-0000"])
+    text = "FöretagAB Sverige AB\nOrg.nr 556000 0000\nFaktura 123"
     scores = P.score_text(rules, text)
-    assert scores and scores[0].name == "Pilkington"
-    assert scores[0].matched == ["556033-9086"]
+    assert scores and scores[0].name == "FöretagAB"
+    assert scores[0].matched == ["556000-0000"]
     assert scores[0].anchored          # står på en rad med org.nr
 
 
@@ -130,26 +130,26 @@ def test_reject_factor_forgets_old_rejections():
 
 
 def test_rejected_keyword_stops_scoring(tmp_path):
-    rules = _rules(tmp_path, ["556033-9086"])
-    text = "Pilkington Sverige AB\nOrg.nr 556033 9086\nFaktura 123"
-    kw = rules.get("Pilkington")["keywords"][0]
+    rules = _rules(tmp_path, ["556000-0000"])
+    text = "FöretagAB Sverige AB\nOrg.nr 556000 0000\nFaktura 123"
+    kw = rules.get("FöretagAB")["keywords"][0]
     kw["rejected"] = 5
     kw["rejected_at"] = datetime.now().astimezone().isoformat()
     assert P.score_text(rules, text) == []
 
 
 def test_register_reject_survives_save_and_load(tmp_path):
-    rules = _rules(tmp_path, ["pilkington", "556033-9086"])
-    rules.register_reject("Pilkington", ["556033-9086"])
+    rules = _rules(tmp_path, ["FöretagAB", "556000-0000"])
+    rules.register_reject("FöretagAB", ["556000-0000"])
     rules.save()
     back = Rules.load(tmp_path / "rules.json")
-    kw = next(k for k in back.get("Pilkington")["keywords"]
-              if k["text"] == "556033-9086")
+    kw = next(k for k in back.get("FöretagAB")["keywords"]
+              if k["text"] == "556000-0000")
     assert kw["rejected"] == 1
     assert kw["rejected_at"]
     # Det ord som inte ledde fel är orört.
-    annat = next(k for k in back.get("Pilkington")["keywords"]
-                 if k["text"] == "pilkington")
+    annat = next(k for k in back.get("FöretagAB")["keywords"]
+                 if k["text"] == "FöretagAB")
     assert "rejected" not in annat
 
 
@@ -175,10 +175,10 @@ def test_learned_bonus_can_move_a_close_race():
 
 
 def test_learned_bonus_never_lowers_proved_evidence():
-    scores = [P.CategoryScore("A", 2.0, ["556033-9086"],
-                              {"556033-9086": "identity"}),
-              P.CategoryScore("B", 1.9, ["pilkington"],
-                              {"pilkington": "body"})]
+    scores = [P.CategoryScore("A", 2.0, ["556000-0000"],
+                              {"556000-0000": "identity"}),
+              P.CategoryScore("B", 1.9, ["FöretagAB"],
+                              {"FöretagAB": "body"})]
     P._apply_learned_ranking(scores, ("B", 0.9, 10))
     assert scores[0].name == "A"
     assert scores[1].bonus == 0.0
