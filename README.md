@@ -9,15 +9,19 @@ ArkivPiloten är en snabb, lokal och smart skrivbordsapplikation som automatiskt
 ## Installation
 
 ### Windows
-Ladda ner \`ArkivPiloten.zip\` från senaste releasen och packa upp i valfri mapp.
-Kör \`ArkivPiloten - Installera senaste Python och starta.bat\`.
+Ladda ner `ArkivPiloten.zip` från senaste releasen och packa upp i valfri mapp.
+Kör `ArkivPiloten - Installera senaste Python och starta.bat`.
 
 ### macOS / Linux
-\`\`\`bash
+```bash
 git clone https://github.com/Tokke2/ArkivPiloten.git
 cd ArkivPiloten
 bash install.sh
-\`\`\`
+```
+
+## Donation / Stöd projektet 💖
+**Donationer är välkomna men alltid frivilliga.** ArkivPiloten förblir gratis, utan reklam och betalvägg.
+För att bidra, öppna **Hjälp → Stöd projektet 💖** inifrån appen för att se Swish-QR och länkar.
 
 ## Funktioner
 - Automatisk text- och logotypigenkänning.
