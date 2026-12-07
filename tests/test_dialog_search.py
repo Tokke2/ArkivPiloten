@@ -14,7 +14,7 @@ import pdfsorter
 
 
 NAMES = [
-    "FöretagAB", "CALL", "CASE OF FIRE", "EVACUATE",
+    "Pilkington", "CALL", "CASE OF FIRE", "EVACUATE",
     "FARA RÅDA", "PARKERINGEN AYGSINN", "RESCUE",
     "Utrymningsplan", "Utrymningsplan 2",
 ]
@@ -28,12 +28,12 @@ def test_empty_query_returns_everything_in_order():
 def test_single_letter_jumps_to_prefix_matches_only():
     # "p" ska INTE dra in "Utrymningsplan" bara för att det finns ett p.
     assert pdfsorter._filter_categories("p", NAMES) == [
-        "FöretagAB", "PARKERINGEN AYGSINN"]
+        "Pilkington", "PARKERINGEN AYGSINN"]
 
 
 def test_typing_more_narrows_to_pil():
-    assert pdfsorter._filter_categories("pil", NAMES) == ["FöretagAB"]
-    assert pdfsorter._filter_categories("PIL", NAMES) == ["FöretagAB"]
+    assert pdfsorter._filter_categories("pil", NAMES) == ["Pilkington"]
+    assert pdfsorter._filter_categories("PIL", NAMES) == ["Pilkington"]
 
 
 def test_prefix_never_mixes_in_substring_matches():
@@ -62,7 +62,7 @@ def test_rank_reports_how_the_match_was_made():
 
 
 def test_typeahead_index_jumps_like_a_dropdown():
-    values = ["FöretagAB", "CALL", "PARKERINGEN AYGSINN", "Utrymningsplan"]
+    values = ["Pilkington", "CALL", "PARKERINGEN AYGSINN", "Utrymningsplan"]
     assert pdfsorter._typeahead_index(values, "p") == 0
     assert pdfsorter._typeahead_index(values, "pil") == 0
     assert pdfsorter._typeahead_index(values, "pa") == 2
@@ -72,7 +72,7 @@ def test_typeahead_index_jumps_like_a_dropdown():
 
 
 def test_typeahead_cycles_from_current_position():
-    values = ["FöretagAB", "PARKERINGEN AYGSINN", "Utrymningsplan"]
+    values = ["Pilkington", "PARKERINGEN AYGSINN", "Utrymningsplan"]
     assert pdfsorter._typeahead_index(values, "p", 1) == 1
     assert pdfsorter._typeahead_index(values, "p", 2) == 0
 
@@ -88,7 +88,7 @@ def test_resolve_exact_name():
 
 
 def test_resolve_unique_prefix():
-    assert pdfsorter._resolve_category_name("Pilking", NAMES) == "FöretagAB"
+    assert pdfsorter._resolve_category_name("Pilking", NAMES) == "Pilkington"
     assert pdfsorter._resolve_category_name("evac", NAMES) == "EVACUATE"
 
 
@@ -161,7 +161,7 @@ def test_open_list_builds_the_search_word_p_i_l():
     _ta_listbox(_tangent(lb, "i"))
     _ta_listbox(_tangent(lb, "l"))
     assert lb.sel == 0
-    assert lb.items[lb.sel] == "FöretagAB"
+    assert lb.items[lb.sel] == "Pilkington"
 
 
 def test_open_list_keeps_narrowing_and_handles_backspace():
@@ -176,10 +176,10 @@ def test_open_list_keeps_narrowing_and_handles_backspace():
 
 def test_repeated_letter_cycles_to_next_match():
     from pdfsorter import _ta_listbox
-    lb = _FejkladLista(["FöretagAB", "PARKERINGEN AYGSINN", "RESCUE"],
+    lb = _FejkladLista(["Pilkington", "PARKERINGEN AYGSINN", "RESCUE"],
                        ".test_ta_cycle.lb")
     _ta_listbox(_tangent(lb, "p"))
-    assert lb.items[lb.sel] == "FöretagAB"
+    assert lb.items[lb.sel] == "Pilkington"
     _ta_listbox(_tangent(lb, "p"))           # "pp" -> nästa P-namn
     assert lb.items[lb.sel] == "PARKERINGEN AYGSINN"
 
