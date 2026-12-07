@@ -67,7 +67,7 @@ def test_only_literal_orgnr_support_word_match_can_auto_move(monkeypatch, tmp_pa
     # Fyra skrivsätt, inklusive "·" som en del typsnitt/OCR ger i
     # stället för bindestreck.
     for i, orgnr in enumerate(("556000-0000", "556000 0000",
-                               "556033·9086", "5560000000")):
+                               "556000·0000", "5560000000")):
         path = _pdf(tmp_path / f"faktura{i}.pdf", [
             "FöretagAB Sverige AB",
             "Glasgatan 1, 123 45 Stockholm",

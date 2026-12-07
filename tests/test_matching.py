@@ -86,9 +86,9 @@ def test_ordinary_words_are_not_flexible():
 def test_middle_dot_is_accepted_as_separator():
     # En del typsnitt och OCR ger "·" i stället för bindestreck.
     pat = P._cached_pattern({"text": "556000-0000", "whole_word": True})
-    assert pat.search(P.normalize("556033·9086"))
+    assert pat.search(P.normalize("556000·0000"))
     assert pat.search(P.normalize("556033•9086"))
-    assert P.keyword_strength("556033·9086") == "orgnr"
+    assert P.keyword_strength("556000·0000") == "orgnr"
 
 
 def test_domain_keeps_its_dot():

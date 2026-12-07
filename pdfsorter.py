@@ -16741,7 +16741,7 @@ class App:
 
         q_wrap = ttk.Frame(f, style="Card.TFrame")
         q_wrap.grid(row=1, column=0, sticky="nsew", padx=T.PAD,
-                    pady=(T.GAP, T.PAD))
+                    pady=(T.INNER, T.PAD))
         q_wrap.columnconfigure(0, weight=1)
         q_wrap.rowconfigure(0, weight=1)
         cols = ("file", "reason", "guess", "ocr")
@@ -17389,7 +17389,7 @@ class App:
 
         h_wrap = ttk.Frame(f, style="Card.TFrame")
         h_wrap.grid(row=1, column=0, sticky="nsew", padx=T.PAD,
-                    pady=(T.GAP, T.PAD))
+                    pady=(T.INNER, T.PAD))
         h_wrap.columnconfigure(0, weight=1)
         h_wrap.rowconfigure(0, weight=1)
         cols = ("time", "file", "category", "score", "by", "matched")
