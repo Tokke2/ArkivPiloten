@@ -14552,6 +14552,23 @@ class App:
             "<<TreeviewSelect>>",
             lambda event: self._cat_map_folder_selected(self.subfolder_map_tree),
             add="+")
+
+        self.map_menu = tk.Menu(self.subfolder_map_tree, tearoff=0)
+        self.map_menu.add_command(label="Koppla loss ord från mapp…", command=self._cat_map_remove)
+        self.map_menu.add_separator()
+        self.map_menu.add_command(label="Slå ihop mapp med annan…", command=self._cat_map_merge_folder)
+        self.map_menu.add_command(label="Ta bort mapp", command=self._cat_map_remove_folder)
+        
+        def _map_context(event):
+            iid = self.subfolder_map_tree.identify_row(event.y)
+            if iid:
+                self.subfolder_map_tree.selection_set(iid)
+                self.kw_tree.selection_remove(self.kw_tree.selection())
+                self.map_menu.post(event.x_root, event.y_root)
+
+        self.subfolder_map_tree.bind("<Button-3>", _map_context)
+        self.subfolder_map_tree.bind("<Button-2>", _map_context)
+
         self.root.bind("<Control-m>", self._cat_map_assign_selected, add="+")
         self.root.bind("<Escape>", self._cat_map_drag_cancel, add="+")
         self._kw_sort = ("hits", True)
@@ -15447,22 +15464,57 @@ class App:
     def _cat_map_remove(self) -> None:
         name = self._selected_cat()
         cat = self.rules.get(name) if name else None
-        selection = self.kw_tree.selection()
-        if not cat or not selection:
-            self.lbl_subfolder_map_status.configure(
-                text="Markera först ett sparat stödord i listan till vänster.")
+        if not cat:
             return
-        word = normalize(self.kw_tree.set(selection[0], "word"))
-        mapping = cat.setdefault("subfolder_keyword_map", {})
-        if word not in mapping:
+
+        kw_selection = self.kw_tree.selection()
+        if kw_selection:
+            word = normalize(self.kw_tree.set(kw_selection[0], "word"))
+            mapping = cat.setdefault("subfolder_keyword_map", {})
+            if word not in mapping:
+                self.lbl_subfolder_map_status.configure(
+                    text=f"'{word}' har ingen undermappskoppling.")
+                return
+            mapping.pop(word, None)
+            self.rules.save()
+            self._refresh_subfolder_map()
             self.lbl_subfolder_map_status.configure(
-                text=f"{word} har ingen undermappskoppling.")
+                text=f"Kopplingen för '{word}' togs bort.")
             return
-        mapping.pop(word, None)
-        self.rules.save()
-        self._refresh_subfolder_map()
+
+        map_tree = getattr(self, "subfolder_map_tree", None)
+        map_selection = map_tree.selection() if map_tree else ()
+        if map_selection:
+            folder = str(map_tree.item(map_selection[0], "values")[0] or "").strip()
+            mapping = cat.setdefault("subfolder_keyword_map", {})
+            linked_words = [w for w, f in mapping.items() if str(f).casefold() == folder.casefold()]
+            if not linked_words:
+                self.lbl_subfolder_map_status.configure(
+                    text=f"Mappen '{folder}' har inga kopplade stödord.")
+                return
+            
+            keyword_labels = {normalize(k.get("text", "")): str(k.get("text", "")) for k in cat.get("keywords", [])}
+            choices = [keyword_labels.get(normalize(w), w) for w in linked_words]
+            
+            if len(choices) == 1:
+                word_to_remove = choices[0]
+            else:
+                word_to_remove = self._ask_choice(
+                    "Koppla loss ord",
+                    f"Välj vilket ord som ska kopplas loss från '{folder}':",
+                    sorted(choices, key=str.casefold))
+                if not word_to_remove:
+                    return
+            
+            mapping.pop(normalize(word_to_remove), None)
+            self.rules.save()
+            self._refresh_subfolder_map()
+            self.lbl_subfolder_map_status.configure(
+                text=f"Kopplingen för '{word_to_remove}' togs bort från '{folder}'.")
+            return
+
         self.lbl_subfolder_map_status.configure(
-            text=f"Kopplingen för {word} togs bort.")
+            text="Markera ett sparat stödord till vänster, eller en skapad mapp till höger.")
 
     def _refresh_keyword_view(self) -> None:
         """Rita om alla stödord i vald kategori med aktuell sortering."""
