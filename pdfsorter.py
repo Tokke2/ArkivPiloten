@@ -11305,8 +11305,11 @@ class App:
         optcard = T.card(g, "Vad appen gör med filerna")
         optcard.grid(row=0, column=0, sticky="ew", padx=T.PAD, pady=(T.PAD, 0))
         opt = optcard.body
-        for c in range(4):
-            opt.columnconfigure(c, weight=1)
+        opt.columnconfigure(0, weight=1)
+        opt.columnconfigure(1, weight=1)
+
+        def _tip(title, text):
+            self.messagebox.showinfo(title, text, parent=self.root)
 
         self.var_recursive = tk.BooleanVar(value=self.settings.get("recursive", True))
         self.var_ask = tk.BooleanVar(value=True)
@@ -11314,97 +11317,42 @@ class App:
         self.var_dry = tk.BooleanVar(value=self.settings.get("dry_run", False))
         self.var_action = tk.StringVar(value=self.settings.get("action", "move"))
         self.var_popup = tk.BooleanVar(value=self.settings.get("popup_immediately", False))
+        self.var_rescan = tk.BooleanVar(value=self.settings.get("rescan_after_learn", True))
+        self.var_ocr_quality = tk.BooleanVar(value=str(self.settings.get("ocr_quality", "high")) == "high")
 
-        ttk.Checkbutton(opt, text="Läs även undermappar i inmappen",
-                        style="Card.TCheckbutton",
-                        variable=self.var_recursive).grid(row=0, column=0, columnspan=2,
-                                                          sticky="w", padx=8, pady=(6, 2))
-        confirm_all = ttk.Checkbutton(
-            opt, text="Auto endast vid exakt stödordsträff (100%)",
-            style="Card.TCheckbutton", variable=self.var_ask)
-        confirm_all.grid(row=0, column=2, columnspan=2,
-                         sticky="w", padx=8, pady=(6, 2))
-        confirm_all.state(["disabled"])
-        ocr_cb = ttk.Checkbutton(opt, text="OCR för skannade PDF:er",
-                                 style="Card.TCheckbutton", variable=self.var_ocr)
-        ocr_cb.grid(row=1, column=0, columnspan=2, sticky="w", padx=8, pady=2)
-        if not ocr_available():
-            ocr_cb.state(["disabled"])
-        # REQ-B4 AC-4.3: "Bättre OCR" som eget val när det är kritiskt att
-        # det blir rätt. standard = snabbare, high = bäst avläsning.
-        self.var_ocr_quality = tk.BooleanVar(
-            value=str(self.settings.get("ocr_quality", "high")) == "high")
-        ocr_q_cb = ttk.Checkbutton(opt, text="Bättre OCR (noggrannare, något långsammare)",
-                                   style="Card.TCheckbutton",
-                                   variable=self.var_ocr_quality)
-        ocr_q_cb.grid(row=1, column=2, columnspan=2, sticky="w", padx=8, pady=2)
-        if not ocr_available():
-            ocr_q_cb.state(["disabled"])
-        ttk.Checkbutton(opt, text="Testkörning (visa vad som skulle hänt, flytta inget)",
-                        style="Card.TCheckbutton",
-                        variable=self.var_dry).grid(row=2, column=0, columnspan=2,
-                                                    sticky="w", padx=8, pady=2)
-        ttk.Checkbutton(opt, text="Poppa upp dialogen direkt under bevakning",
-                        style="Card.TCheckbutton",
-                        variable=self.var_popup).grid(row=2, column=2, columnspan=2,
-                                                      sticky="w", padx=8, pady=2)
-        self.var_rescan = tk.BooleanVar(
-            value=self.settings.get("rescan_after_learn", True))
-        ttk.Checkbutton(opt, text="Skanna om allt när ett nytt stödord lärts in",
-                        style="Card.TCheckbutton",
-                        variable=self.var_rescan).grid(row=3, column=0, columnspan=2,
-                                                       sticky="w", padx=8, pady=2)
-        act = ttk.Frame(opt, style="CardInner.TFrame")
-        act.grid(row=3, column=2, columnspan=2, sticky="w", padx=8, pady=2)
-        ttk.Label(act, text="Åtgärd:", style="Card.TLabel").pack(side="left")
-        ttk.Radiobutton(act, text="Flytta", value="move",
-                        style="Card.TRadiobutton",
-                        variable=self.var_action).pack(side="left", padx=(8, 0))
-        ttk.Radiobutton(act, text="Kopiera", value="copy",
-                        style="Card.TRadiobutton",
-                        variable=self.var_action).pack(side="left", padx=(8, 0))
+        act_frame = ttk.Frame(opt, style="CardInner.TFrame")
+        act_frame.grid(row=0, column=0, columnspan=2, sticky="ew", padx=8, pady=(6, 8))
+        ttk.Label(act_frame, text="Standardåtgärd för filerna:", style="Card.TLabel").pack(side="left", padx=(8, 8))
+        ttk.Radiobutton(act_frame, text="Flytta", value="move", style="Card.TRadiobutton", variable=self.var_action).pack(side="left", padx=(0, 16))
+        ttk.Radiobutton(act_frame, text="Kopiera", value="copy", style="Card.TRadiobutton", variable=self.var_action).pack(side="left", padx=(0, 16))
 
-        opt_hint = ttk.Label(
-            opt,
-            text=("Stödordsförslag sparas först när du väljer dem. En kategori "
-                  "behöver 100 manuella bekräftelser och två exklusiva exakta "
-                  "stödord. Dokumenttyper lärs från dina undermappsval; vid "
-                  "osäkerhet lämnas filen för granskning."),
-            style="CardMuted.TLabel", wraplength=720, justify="left",
-        )
-        opt_hint.grid(row=4, column=0, columnspan=4, sticky="w", padx=16, pady=(2, 2))
-        _bind_responsive_wrap(opt, opt_hint, reserve=48, minimum=280, maximum=1100)
+        c_left = ttk.Frame(opt, style="Card.TFrame")
+        c_left.grid(row=1, column=0, sticky="nsew", padx=8)
+        c_right = ttk.Frame(opt, style="Card.TFrame")
+        c_right.grid(row=1, column=1, sticky="nsew", padx=8)
 
-        learning_actions = ttk.Frame(opt, style="CardInner.TFrame")
-        learning_actions.grid(row=5, column=0, columnspan=4, sticky="w",
-                              padx=8, pady=(4, 2))
-        ttk.Button(learning_actions, text="Testa inlärningen mot historik…",
-                   command=self._learned_backtest).pack(side="left", padx=(0, 6))
-        ttk.Button(learning_actions, text="Återbygg från historik",
-                   command=self._rebuild_learned).pack(side="left", padx=6)
-        ttk.Button(learning_actions, text="Återställ inlärning",
-                   command=self._reset_learned).pack(side="left", padx=6)
-        ttk.Button(learning_actions, text="Hantera per kategori…",
-                   command=self._manage_learned).pack(side="left", padx=6)
-        opt_learn_hint = ttk.Label(
-            opt,
-            text=("Manuella val och rättelser förbättrar framtida förslag. "
-                  "Inlärda poäng kan aldrig flytta en fil; bara en exakt "
-                  "stödordsträff kan göra det."),
-            style="CardMuted.TLabel", wraplength=720, justify="left",
-        )
-        opt_learn_hint.grid(row=6, column=0, columnspan=4, sticky="w", padx=16, pady=(0, 4))
-        _bind_responsive_wrap(opt, opt_learn_hint, reserve=48, minimum=280, maximum=1100)
+        ttk.Checkbutton(c_left, text="Läs även undermappar i inmappen", style="Card.TCheckbutton", variable=self.var_recursive).pack(anchor="w", pady=2)
+        ocr_cb = ttk.Checkbutton(c_left, text="OCR för skannade PDF:er", style="Card.TCheckbutton", variable=self.var_ocr)
+        ocr_cb.pack(anchor="w", pady=2)
+        if not ocr_available(): ocr_cb.state(["disabled"])
+        ocr_q_cb = ttk.Checkbutton(c_left, text="Bättre OCR (noggrannare, något långsammare)", style="Card.TCheckbutton", variable=self.var_ocr_quality)
+        ocr_q_cb.pack(anchor="w", pady=2)
+        if not ocr_available(): ocr_q_cb.state(["disabled"])
+        
+        lr_frame = ttk.Frame(c_left, style="Card.TFrame")
+        lr_frame.pack(anchor="w", fill="x", pady=2)
+        ttk.Checkbutton(lr_frame, text="Skanna om allt när ett nytt stödord lärts in", style="Card.TCheckbutton", variable=self.var_rescan).pack(side="left")
+        ttk.Button(lr_frame, text="?", width=2, command=lambda: _tip("Hur appen lär sig", "Stödordsförslag sparas först när du väljer dem.\nEn kategori behöver 100 manuella bekräftelser och två exklusiva exakta stödord.\nDokumenttyper lärs från dina undermappsval; vid osäkerhet lämnas filen för granskning.")).pack(side="left", padx=(6,0))
 
+        ttk.Checkbutton(c_right, text="Testkörning (visa vad som skulle hänt, flytta inget)", style="Card.TCheckbutton", variable=self.var_dry).pack(anchor="w", pady=2)
+        ttk.Checkbutton(c_right, text="Poppa upp dialogen direkt under bevakning", style="Card.TCheckbutton", variable=self.var_popup).pack(anchor="w", pady=2)
+        
         adv = ttk.Frame(opt, style="CardInner.TFrame")
-        adv.grid(row=7, column=0, columnspan=4, sticky="w",
-                 padx=8, pady=(8, T.INNER))
+        adv.grid(row=2, column=0, columnspan=2, sticky="ew", padx=8, pady=(8, T.INNER))
         self.var_unmatched = tk.StringVar(value=self.settings.get("unmatched_folder", ""))
         ttk.Label(adv, text="Osorterat-mapp:", style="Card.TLabel").pack(side="left")
-        ttk.Entry(adv, textvariable=self.var_unmatched, width=18
-                  ).pack(side="left", padx=(8, 8))
-        ttk.Label(adv, text="tom = lämna kvar i inmappen",
-                  style="CardMuted.TLabel").pack(side="left")
+        ttk.Entry(adv, textvariable=self.var_unmatched, width=18).pack(side="left", padx=(8, 8))
+        ttk.Label(adv, text="tom = lämna kvar i inmappen", style="CardMuted.TLabel").pack(side="left")
 
         # -- strikthet --
         strictcard = T.card(g, "Hur säker måste appen vara?")
@@ -11413,28 +11361,25 @@ class App:
         strict.columnconfigure(1, weight=1)
 
         self.var_strict = tk.StringVar(value=self.settings.get("strictness", "normal"))
-        ttk.Label(strict, text="Nivå:", style="CardKey.TLabel").grid(
-            row=0, column=0, sticky="w", padx=T.INNER, pady=(T.INNER, 2))
-        self.strict_combo = ttk.Combobox(
-            strict, state="readonly", width=42,
-            values=[STRICTNESS_LEVELS[k]["label"] for k in STRICT_ORDER])
+        ttk.Label(strict, text="Nivå:", style="CardKey.TLabel").grid(row=0, column=0, sticky="w", padx=T.INNER, pady=(T.INNER, 2))
+        self.strict_combo = ttk.Combobox(strict, state="readonly", width=42, values=[STRICTNESS_LEVELS[k]["label"] for k in STRICT_ORDER])
         self.strict_combo.grid(row=0, column=1, sticky="w", pady=(8, 2))
         self.strict_combo.bind("<<ComboboxSelected>>", lambda e: self._on_strictness())
-        try:
-            self.strict_combo.current(STRICT_ORDER.index(self.var_strict.get()))
-        except ValueError:
-            self.strict_combo.current(1)
+        try: self.strict_combo.current(STRICT_ORDER.index(self.var_strict.get()))
+        except ValueError: self.strict_combo.current(1)
 
-        self.lbl_strict = ttk.Label(strict, text="", style="CardMuted.TLabel",
-                                    wraplength=760, justify="left")
-        self.lbl_strict.grid(row=1, column=0, columnspan=3, sticky="w",
-                             padx=T.INNER, pady=(2, 6))
-        _bind_responsive_wrap(strict, self.lbl_strict, reserve=48,
-                              minimum=280, maximum=1100)
+        self.lbl_strict = ttk.Label(strict, text="", style="CardMuted.TLabel", wraplength=760, justify="left")
+        self.lbl_strict.grid(row=1, column=0, columnspan=2, sticky="w", padx=T.INNER, pady=(2, 6))
+        _bind_responsive_wrap(strict, self.lbl_strict, reserve=48, minimum=280, maximum=1100)
 
-        self.strict_detail = ttk.Frame(strict, style="CardInner.TFrame")
-        self.strict_detail.grid(row=2, column=0, columnspan=3, sticky="w",
-                                padx=T.INNER, pady=(0, T.INNER))
+        strict_frame = tk.LabelFrame(strict, text="Avancerad anpassning (aktiveras via vald Nivå)", 
+                                     background=self.C["surface"], foreground=self.C["text"],
+                                     font=T.f_base, borderwidth=1, padx=6, pady=6)
+        strict_frame.grid(row=2, column=0, columnspan=2, sticky="ew", padx=T.INNER, pady=(0, T.INNER))
+        
+        self.strict_detail = ttk.Frame(strict_frame, style="Card.TFrame")
+        self.strict_detail.pack(fill="x")
+        
         self.var_minscore = tk.StringVar(value=str(self.settings.get("min_score", 1.0)))
         self.var_margin = tk.StringVar(value=str(self.settings.get("ambiguity_margin", 0.5)))
         self.var_minkw = tk.StringVar(value=str(self.settings.get("min_keywords", 1)))
@@ -11443,43 +11388,36 @@ class App:
         self.var_strong = tk.BooleanVar(value=self.settings.get("require_strong", False))
 
         for col, (text, var, width, tip) in enumerate((
-                ("Lägsta poäng:", self.var_minscore, 5,
-                 "Summan av vikterna för de stödord som träffar"),
-                ("Marginal till tvåan:", self.var_margin, 5,
-                 "Hur många poäng bättre än näst bästa kategori"),
-                ("Antal stödord:", self.var_minkw, 4,
-                 "Så många olika stödord måste träffa"))):
-            ttk.Label(self.strict_detail, text=text, style="Card.TLabel").grid(
-                row=0, column=col * 2, sticky="e", padx=(0 if col == 0 else 14, 3))
+                ("Lägsta poäng:", self.var_minscore, 5, "Summan av vikterna för de stödord som träffar"),
+                ("Marginal till tvåan:", self.var_margin, 5, "Hur många poäng bättre än näst bästa kategori"),
+                ("Antal stödord:", self.var_minkw, 4, "Så många olika stödord måste träffa"))):
+            ttk.Label(self.strict_detail, text=text, style="Card.TLabel").grid(row=0, column=col * 3, sticky="e", padx=(0 if col == 0 else 14, 3))
             e = ttk.Entry(self.strict_detail, textvariable=var, width=width)
-            e.grid(row=0, column=col * 2 + 1, sticky="w")
+            e.grid(row=0, column=col * 3 + 1, sticky="w")
+            ttk.Button(self.strict_detail, text="?", width=2, command=lambda t=tip: _tip("Förklaring", t)).grid(row=0, column=col*3 + 2, sticky="w", padx=(4, 0))
 
-        ttk.Label(self.strict_detail, text="Gånger starkare:",
-                  style="Card.TLabel").grid(
-            row=1, column=0, sticky="e", pady=(6, 0), padx=(0, 3))
-        ttk.Entry(self.strict_detail, textvariable=self.var_ratio, width=5).grid(
-            row=1, column=1, sticky="w", pady=(6, 0))
-        ttk.Label(self.strict_detail, text="Minst antal tecken:",
-                  style="Card.TLabel").grid(
-            row=1, column=2, sticky="e", pady=(6, 0), padx=(14, 3))
-        ttk.Entry(self.strict_detail, textvariable=self.var_mintext, width=5).grid(
-            row=1, column=3, sticky="w", pady=(6, 0))
-        ttk.Checkbutton(self.strict_detail, style="Card.TCheckbutton",
-                        text="Kräv org.nr, VAT, bankgiro eller domän",
-                        variable=self.var_strong).grid(
-            row=1, column=4, columnspan=2, sticky="w", pady=(6, 0), padx=(14, 0))
+        ttk.Label(self.strict_detail, text="Gånger starkare:", style="Card.TLabel").grid(row=1, column=0, sticky="e", pady=(6, 0), padx=(0, 3))
+        ttk.Entry(self.strict_detail, textvariable=self.var_ratio, width=5).grid(row=1, column=1, sticky="w", pady=(6, 0))
+        ttk.Label(self.strict_detail, text="Minst antal tecken:", style="Card.TLabel").grid(row=1, column=3, sticky="e", pady=(6, 0), padx=(14, 3))
+        ttk.Entry(self.strict_detail, textvariable=self.var_mintext, width=5).grid(row=1, column=4, sticky="w", pady=(6, 0))
+        
+        cb_strong = ttk.Checkbutton(self.strict_detail, text="Kräv org.nr, VAT, bankgiro eller domän", style="Card.TCheckbutton", variable=self.var_strong)
+        cb_strong.grid(row=1, column=6, columnspan=2, sticky="w", padx=(14, 0), pady=(6, 0))
 
+        ttk.Button(self.strict_detail, text="?", width=2, command=lambda: _tip("Hur appen skyddar mot fel", 
+            "Två olika stödord räcker - men minst ett måste stå på "
+            "avsändarens plats (brevhuvud, sidfot, filnamn eller en rad med org.nr), "
+            "vara ett starkt kännetecken (org.nr, VAT, bankgiro, domän) eller "
+            "återkomma på flera sidor.\n\nOrd som bara nämns i löptexten flyttar aldrig "
+            "en fil automatiskt. Ett bevisat org.nr eller en domän räcker ändå ensamt. "
+            "Filer där företaget bara står som mottagare hoppas över.")).grid(row=1, column=8, sticky="w", padx=(4,0))
+            
         self.var_anchor = tk.BooleanVar(value=self.settings.get("require_anchor", False))
-        self.var_rejrec = tk.BooleanVar(
-            value=self.settings.get("reject_recipient_only", True))
-        ttk.Checkbutton(self.strict_detail, style="Card.TCheckbutton",
-                        text="Stödordet måste stå i brevhuvudet eller filnamnet",
-                        variable=self.var_anchor).grid(
-            row=2, column=0, columnspan=4, sticky="w", pady=(6, 0))
-        ttk.Checkbutton(self.strict_detail, style="Card.TCheckbutton",
-                        text="Hoppa över filer där företaget bara är mottagare",
-                        variable=self.var_rejrec).grid(
-            row=2, column=4, columnspan=2, sticky="w", pady=(6, 0), padx=(14, 0))
+        self.var_rejrec = tk.BooleanVar(value=self.settings.get("reject_recipient_only", True))
+        
+        ttk.Checkbutton(self.strict_detail, style="Card.TCheckbutton", text="Stödordet måste stå i brevhuvudet eller filnamnet", variable=self.var_anchor).grid(row=2, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        ttk.Checkbutton(self.strict_detail, style="Card.TCheckbutton", text="Hoppa över filer där företaget bara är mottagare", variable=self.var_rejrec).grid(row=2, column=4, columnspan=4, sticky="w", pady=(6, 0), padx=(14, 0))
+        
         self._on_strictness(initial=True)
 
         # -- datum och undermappar --
@@ -17728,6 +17666,18 @@ class App:
         self.json_status.grid(row=5, column=0, columnspan=2, sticky="ew",
                               padx=T.PAD, pady=(0, 10))
         self._json_loaded_once = False
+
+        db_top = ttk.Frame(f)
+        db_top.grid(row=6, column=0, columnspan=2, sticky="ew", padx=T.PAD, pady=(24, 4))
+        ttk.Label(db_top, text="Databas & Inlärning", style="Head.TLabel").pack(side="left")
+        ttk.Label(db_top, text="   Verktyg för avancerat underhåll av appens maskininlärning.", style="Muted.TLabel").pack(side="left")
+        
+        db_btns = ttk.Frame(f)
+        db_btns.grid(row=7, column=0, columnspan=2, sticky="ew", padx=T.PAD, pady=(0, 20))
+        ttk.Button(db_btns, text="Testa inlärningen mot historik…", command=self._learned_backtest).pack(side="left", padx=(0, 6))
+        ttk.Button(db_btns, text="Återbygg från historik", command=self._rebuild_learned).pack(side="left", padx=6)
+        ttk.Button(db_btns, text="Återställ inlärning", command=self._reset_learned).pack(side="left", padx=6)
+        ttk.Button(db_btns, text="Hantera per kategori…", command=self._manage_learned).pack(side="left", padx=6)
 
     def _on_tab_changed(self, _event=None) -> None:
         """Ladda tunga vyer (t.ex. JSON-flik) först när användaren öppnar dem."""
