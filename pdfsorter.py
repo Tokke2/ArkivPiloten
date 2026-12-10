@@ -14509,38 +14509,37 @@ class App:
         map_actions = ttk.Frame(mapbody, style="CardInner.TFrame")
         map_actions.grid(row=3, column=0, sticky="ew",
                          padx=T.INNER, pady=(0, T.INNER))
-        map_actions.columnconfigure(0, weight=1)
         map_actions.columnconfigure(1, weight=1)
-        ttk.Button(map_actions, text="Använd valt stödord som standard",
-                   command=self._cat_map_set_default).grid(
-                       row=0, column=0, columnspan=2, sticky="ew", pady=(0, 5))
-        ttk.Button(map_actions, text="Koppla stödord till mapp (Ctrl+M)",
-                   command=self._cat_map_assign_selected).grid(
-                       row=1, column=0, columnspan=2, sticky="ew", pady=(0, 5))
-        ttk.Button(map_actions, text="+ Skapa mapp…",
-                   command=self._cat_map_add_folder).grid(
-                       row=2, column=0, sticky="ew", padx=(0, 3))
-        ttk.Button(map_actions, text="Koppla loss valt ord",
-                   command=self._cat_map_remove).grid(
-                       row=2, column=1, sticky="ew", padx=(3, 0))
-        ttk.Button(map_actions, text="Ta bort vald mapp · behåll och skanna filer",
-                   command=self._cat_map_remove_folder).grid(
-                       row=3, column=0, columnspan=2, sticky="ew", pady=(5, 0))
 
-        ttk.Button(map_actions, text="Slå ihop vald mapp med en annan…",
-                   command=self._cat_map_merge_folder).grid(
-                       row=4, column=0, columnspan=2, sticky="ew", pady=(5, 0))
+        ttk.Button(map_actions, text="Koppla ord hit (Ctrl+M)",
+                   command=self._cat_map_assign_selected).grid(
+                       row=0, column=0, sticky="w", padx=(0, 6))
+
+        def _post_map_actions():
+            menu = tk.Menu(self.root, tearoff=0)
+            menu.add_command(label="+ Skapa ny mapp…", command=self._cat_map_add_folder)
+            menu.add_separator()
+            menu.add_command(label="Koppla loss valt ord", command=self._cat_map_remove)
+            menu.add_command(label="Använd valt stödord som standard (★)", command=self._cat_map_set_default)
+            menu.add_separator()
+            menu.add_command(label="Slå ihop vald mapp med en annan…", command=self._cat_map_merge_folder)
+            menu.add_command(label="Ta bort mapp (behåll och skanna filer)", command=self._cat_map_remove_folder)
+            menu.add_separator()
+            menu.add_command(label="Öppna kopplingsdialog…", command=self._open_subfolder_keyword_editor)
+            
+            x = self.btn_map_more.winfo_rootx()
+            y = self.btn_map_more.winfo_rooty() + self.btn_map_more.winfo_height()
+            menu.post(x, y)
+
+        self.btn_map_more = ttk.Button(map_actions, text="Fler val…", command=_post_map_actions)
+        self.btn_map_more.grid(row=0, column=1, sticky="w")
 
         self.var_map_hide_many_words = tk.BooleanVar(value=False)
-        ttk.Checkbutton(map_actions, text="Dölj mappar med >3 stödord",
+        ttk.Checkbutton(map_actions, text="Dölj >3 stödord",
                         style="Card.TCheckbutton",
                         variable=self.var_map_hide_many_words,
                         command=self._refresh_subfolder_map).grid(
-                            row=5, column=0, columnspan=2, sticky="w", pady=(5, 0))
-
-        ttk.Button(map_actions, text="Öppna kopplingsdialog…",
-                   command=self._open_subfolder_keyword_editor).grid(
-                       row=6, column=0, columnspan=2, sticky="ew", pady=(5, 0))
+                            row=0, column=2, sticky="e", pady=(0, 0))
         self._map_drag_word = ""
         self.kw_tree.bind("<ButtonPress-1>", self._cat_map_drag_start, add="+")
         self.kw_tree.bind("<B1-Motion>", self._cat_map_drag_motion, add="+")
