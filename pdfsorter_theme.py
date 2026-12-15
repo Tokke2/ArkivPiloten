@@ -614,9 +614,9 @@ class Theme:
 
     #: Standardavstånd i bildpunkter. Att gå via namn i stället för siffror
     #: gör att luften blir densamma på alla flikar.
-    PAD = 12        # ytterkant mot fönstret
-    GAP = 8         # mellan två kort
-    INNER = 10      # inuti ett kort
+    PAD = 16        # ytterkant mot fönstret
+    GAP = 12         # mellan två kort
+    INNER = 14      # inuti ett kort
 
     def __init__(self, root, ttk, dark: bool = False,
                  contrast: str = "normal", text_scale: float = 1.0,
@@ -663,9 +663,9 @@ class Theme:
         self.dpi = dpi
         self.ui_scale = dpi_scale * self.text_scale
         self.pixel_scale = max(1.0, min(2.75, dpi / 96.0)) * self.text_scale
-        self.PAD = self.px(12)
-        self.GAP = self.px(8)
-        self.INNER = self.px(10)
+        self.PAD = self.px(16)
+        self.GAP = self.px(12)
+        self.INNER = self.px(14)
 
         # När OS/Tk redan skalar punktstorleken med DPI (t.ex. Per-Monitor v2
         # på Windows eller kalibrerad X11) undviker vi dubbel förstoring av
@@ -875,7 +875,7 @@ class Theme:
             _line_h = int(tkfont.Font(root=self.root, font=self.f_base).metrics("linespace"))
         except Exception:
             _line_h = px(20)
-        row_h = max(px(30), _line_h + px(12))
+        row_h = max(px(34), _line_h + px(16))
 
         for tone in ("ok", "warn", "err", "accent"):
             self._cfg(f"Pill{tone.title()}.TLabel",
@@ -895,7 +895,7 @@ class Theme:
         # -- knappar ------------------------------------------------------
         self._cfg("TButton", background=c["surface"], foreground=c["text"],
                      bordercolor=c["border_strong"], relief="solid",
-                     borderwidth=1, padding=(px(12), px(7)), font=self.f_base,
+                     borderwidth=1, padding=(px(14), px(9)), font=self.f_base,
                      anchor="center")
         self._map("TButton",
                background=[("pressed", c["accent_light"]),
@@ -907,7 +907,7 @@ class Theme:
 
         self._cfg("Accent.TButton", background=c["accent"],
                      foreground=c["text_invert"], bordercolor=c["accent_dark"],
-                     padding=(px(14), px(8)), font=self.f_bold)
+                     padding=(px(18), px(11)), font=self.f_bold)
         self._map("Accent.TButton",
                background=[("pressed", c["accent_dark"]),
                            ("active", c["accent_dark"]),
@@ -941,15 +941,15 @@ class Theme:
         # Vald flik får vit botten och en kraftig accentkant upptill, så
         # den läses ihop med kortytan under.
         self._cfg("TNotebook", background=c["bg"], borderwidth=0,
-                     tabmargins=(px(2), px(4), px(2), 0))
+                     tabmargins=(px(4), px(8), px(4), 0))
         self._cfg("TNotebook.Tab", background=c["bg"],
-                     foreground=c["text_muted"], padding=(px(12), px(8)),
+                     foreground=c["text_muted"], padding=(px(16), px(10)),
                      font=self.f_base, borderwidth=0)
         self._map("TNotebook.Tab",
                background=[("selected", c["surface"]), ("active", c["accent_light"])],
                foreground=[("selected", c["accent_dark"]), ("active", c["text"])],
                font=[("selected", self.f_bold)],
-               expand=[("selected", (0, px(3), 0, 0))])
+               expand=[("selected", (0, px(4), 0, 0))])
 
         # -- tabeller -----------------------------------------------------
         self._cfg("Treeview", background=c["surface"],
@@ -972,7 +972,7 @@ class Theme:
             self._cfg(cls, fieldbackground=c["surface"],
                          background=c["surface"], foreground=c["text"],
                          bordercolor=c["border_strong"], borderwidth=1,
-                         relief="solid", padding=(px(9), px(7)),
+                         relief="solid", padding=(px(10), px(9)),
                          arrowcolor=c["text_muted"], insertcolor=c["text"],
                          selectbackground=c["accent_light"],
                          selectforeground=c["accent_dark"])
@@ -1052,7 +1052,7 @@ class Theme:
         self._cfg("Status.TFrame", background=c["header_bg"])
         self._cfg("Status.TLabel", background=c["header_bg"],
                      foreground=c["text_muted"], font=self.f_small,
-                     padding=(px(12), px(7)))
+                     padding=(px(14), px(9)))
 
     def _install_combobox_wheel_guard(self) -> None:
         """Ignore wheel scrolling on closed dropdowns in standalone Theme windows."""
