@@ -1375,7 +1375,8 @@ def embedded_images(path: Path, max_images: int = 6,
                 crops.append(_pixmap_to_pil(pix))
                 del pix
         return crops
-    except Exception:
+    except Exception as exc:
+        _log_minor("_crop_and_prepare", exc)
         return crops
 
 
@@ -1389,7 +1390,8 @@ def ocr_embedded_images(path: Path, language: str = "swe+eng") -> str:
         return ""
     try:
         import pytesseract
-    except Exception:
+    except Exception as exc:
+        _log_minor("tesseract OSD", exc)
         return ""
     exe = tesseract_binary()
     if exe:
@@ -1422,7 +1424,8 @@ def ocr_header_logo(path: Path, language: str = "swe+eng") -> str:
         return ""
     try:
         import pytesseract
-    except Exception:
+    except Exception as exc:
+        _log_minor("tesseract OSD", exc)
         return ""
     exe = tesseract_binary()
     if exe:
