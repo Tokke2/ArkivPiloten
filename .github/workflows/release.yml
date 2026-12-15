@@ -1,0 +1,95 @@
+name: release
+
+# Uppdatera den befintliga GitHub-releasen vid varje kodpush, oavsett gren.
+# Versionen hämtas från appen och ändras inte av arbetsflödet: samma versions-
+# tagg flyttas till senaste commit, paketet skrivs över och releasen markeras
+# alltid uttryckligen som Latest. Appens autouppdatering jämför filer och commit.
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  # Alla grenar skriver över samma release - serialisera publiceringarna.
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build package + SHA256SUMS
+        run: python tools/build_release.py --out dist
+
+      - name: Publish or refresh the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Engångsuppgraderingen ska kunna hämtas med fast URL:
+          #   .../releases/latest/download/uppgradera-arkivpiloten.bat
+          cp tools/install_latest.py uppgradera-arkivpiloten.bat \
+             uppgradera-arkivpiloten.sh dist/
+          VERSION=$(python -c "import json;print(json.load(open('dist/release.json'))['version'])")
+          TAG="v$VERSION"
+
+          # Flytta eller skapa taggen till nuvarande commit så att även
+          # tagg-arkivets fallback och releasen pekar på senaste kod.
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" \
+              -f "sha=${GITHUB_SHA}" -F force=true >/dev/null
+          else
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f "ref=refs/tags/${TAG}" -f "sha=${GITHUB_SHA}" >/dev/null
+          fi
+
+          # Skapa releasen om den saknas, annars uppdatera befintlig release
+          # och markera den alltid uttryckligen som Latest.
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "ArkivPiloten $VERSION" \
+              --notes "" --target "$GITHUB_SHA" --latest
+          fi
+
+          # Den fristående Python-installationsbatten ska inte ligga i releasen:
+          # installation erbjuds endast av plattformens ordinarie startfil.
+          if gh release view "$TAG" --json assets --jq '.assets[].name' | \
+              grep -Fxq 'Installera senaste Python.bat'; then
+            gh release delete-asset "$TAG" "Installera senaste Python.bat" --yes
+          fi
+
+          gh release upload "$TAG" dist/ArkivPiloten.zip dist/SHA256SUMS.txt \
+            dist/install_latest.py dist/uppgradera-arkivpiloten.bat \
+            dist/uppgradera-arkivpiloten.sh \
+            --clobber || echo "::warning::Kunde inte ladda upp release-filerna - tagg-arkivet används som reserv"
+
+          # Kontrollsumma för tagg-arkivet (reservvägen). GitHubs arkiv är
+          # stabila för en oförändrad tagg; ändras de avbryter appen
+          # uppdateringen i stället för att installera något overifierat.
+          TAG_SHA=$(curl -fsSL "https://codeload.github.com/${GITHUB_REPOSITORY}/zip/refs/tags/${TAG}" | sha256sum | cut -d' ' -f1)
+          PREV=$(git describe --tags --abbrev=0 "$GITHUB_SHA^" 2>/dev/null || true)
+
+          {
+            echo "Paket byggt från \`\${GITHUB_SHA::12}\`."
+            echo "Autouppdateringen verifierar paketet mot \`SHA256SUMS.txt\` innan installation."
+            echo
+            echo "<!-- ARKIVPILOTEN_BUILD_MANIFEST_BEGIN"
+            cat dist/BUILD-MANIFEST.json
+            echo "ARKIVPILOTEN_BUILD_MANIFEST_END -->"
+          } > "$RUNNER_TEMP/notes.md"
+
+          gh release edit "$TAG" \
+            --latest \
+            --target "$GITHUB_SHA" \
+            --title "ArkivPiloten $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md"

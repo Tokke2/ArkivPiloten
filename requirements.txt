@@ -1,0 +1,14 @@
+# ArkivPiloten - alla Python-tillägg som installeras vid första setup.
+# Versionsnummer är avsiktligt inte låsta: den schemalagda uppgiften hämtar
+# senaste version som är kompatibel med installerad Python varje måndag 08:00.
+# Appens uppdateringar kommer fortfarande enbart från GitHub Releases.
+# Paket installeras i vald delad Python-miljö (ingen separat venv).
+#
+# OCR kräver dessutom systemprogrammet Tesseract (språken swe+eng), som
+# startfilen försöker installera via winget.
+PyMuPDF
+pypdf
+pdfminer.six
+Pillow
+pystray
+pytesseract
