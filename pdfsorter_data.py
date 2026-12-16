@@ -1063,15 +1063,25 @@ class Rules:
             })
             
             # Autouppdaterad månadsbackup av reglerna
+            # Byter automatiskt ut kopian tills månaden är slut (så att man alltid har det
+            # SENASTE tillståndet för den givna månaden sparad, utan att bygga tusentals filer per år)
             try:
                 import datetime
                 import shutil
                 now = datetime.datetime.now()
                 month_dir = config_dir() / "backups" / "rules" / now.strftime("%Y") / now.strftime("%m")
                 month_dir.mkdir(parents=True, exist_ok=True)
+                
+                # Hitta och ta bort äldre backuper för denna månad
+                for old_backup in month_dir.glob("rules_*.json"):
+                    try:
+                        old_backup.unlink()
+                    except OSError:
+                        pass
+                        
+                # Spara dagens (som då blir månadens senaste tills imorgon)
                 backup_file = month_dir / f"rules_{now.strftime('%Y%m%d')}.json"
-                if not backup_file.exists():
-                    shutil.copy2(self.path, backup_file)
+                shutil.copy2(self.path, backup_file)
             except Exception:
                 pass
 
