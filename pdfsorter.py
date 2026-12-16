@@ -7318,6 +7318,10 @@ class ReviewDialog:
         self.win.protocol("WM_DELETE_WINDOW", self._skip)
         self.win.bind("<Escape>", lambda e: self._skip())
         self.win.bind("<Return>", self._dialog_return)
+        
+        # Tangentbordsfirst (REQ-N12): 1-9 väljer kandidater
+        for i in range(1, 10):
+            self.win.bind(f"{i}", lambda e, idx=i-1: toggle_candidate_shortcut(e, idx))
 
         def save_shortcut(_event=None):
             self._ok()
@@ -7344,6 +7348,14 @@ class ReviewDialog:
             if self._focus_is_text_input(event):
                 return ""
             self._defer()
+            return "break"
+            
+        def toggle_candidate_shortcut(event, index):
+            if self._focus_is_text_input(event):
+                return ""
+            if index < len(self.vars):
+                var = self.vars[index][0]
+                var.set(not bool(var.get()))
             return "break"
 
         self.win.bind("<Control-s>", save_shortcut)
@@ -7463,8 +7475,9 @@ class ReviewDialog:
                             style="Card.TCheckbutton"
                             ).grid(row=i, column=0, sticky="nw",
                                    padx=(10, 0), pady=4)
+            display_text = f"[{i+1}] {cand.display}" if i < 9 else cand.display
             title_lbl = ttk.Label(
-                self.inner, text=cand.display, style="Card.TLabel",
+                self.inner, text=display_text, style="Card.TLabel",
                 cursor="hand2", justify="left")
             title_lbl.bind("<Button-1>",
                            lambda _e, v=var: v.set(not bool(v.get())))
