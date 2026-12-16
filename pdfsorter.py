@@ -2402,8 +2402,8 @@ def keyword_is_linked(cat: Optional[Dict[str, Any]], text: str) -> bool:
 #: kw_column_order och läses tillbaka vid start.
 KW_COLUMNS = ("word", "kind", "weight", "whole", "hits", "folder", "std")
 #: Kolumner i Granska- och Historik-tabellerna (dragbar ordning + sparad bredd).
-Q_COLUMNS = ("file", "reason", "guess", "ocr")
-H_COLUMNS = ("time", "file", "category", "score", "by", "matched")
+Q_COLUMNS = ("status", "file", "reason", "guess", "ocr")
+H_COLUMNS = ("status", "time", "file", "category", "score", "by", "matched")
 
 
 def normalize_column_widths(saved: Any, columns: tuple) -> Dict[str, int]:
@@ -7318,10 +7318,6 @@ class ReviewDialog:
         self.win.protocol("WM_DELETE_WINDOW", self._skip)
         self.win.bind("<Escape>", lambda e: self._skip())
         self.win.bind("<Return>", self._dialog_return)
-        
-        # Tangentbordsfirst (REQ-N12): 1-9 väljer kandidater
-        for i in range(1, 10):
-            self.win.bind(f"{i}", lambda e, idx=i-1: toggle_candidate_shortcut(e, idx))
 
         def save_shortcut(_event=None):
             self._ok()
@@ -7348,14 +7344,6 @@ class ReviewDialog:
             if self._focus_is_text_input(event):
                 return ""
             self._defer()
-            return "break"
-            
-        def toggle_candidate_shortcut(event, index):
-            if self._focus_is_text_input(event):
-                return ""
-            if index < len(self.vars):
-                var = self.vars[index][0]
-                var.set(not bool(var.get()))
             return "break"
 
         self.win.bind("<Control-s>", save_shortcut)
@@ -7475,9 +7463,8 @@ class ReviewDialog:
                             style="Card.TCheckbutton"
                             ).grid(row=i, column=0, sticky="nw",
                                    padx=(10, 0), pady=4)
-            display_text = f"[{i+1}] {cand.display}" if i < 9 else cand.display
             title_lbl = ttk.Label(
-                self.inner, text=display_text, style="Card.TLabel",
+                self.inner, text=cand.display, style="Card.TLabel",
                 cursor="hand2", justify="left")
             title_lbl.bind("<Button-1>",
                            lambda _e, v=var: v.set(not bool(v.get())))
@@ -16753,11 +16740,12 @@ class App:
                     pady=(T.INNER, T.PAD))
         q_wrap.columnconfigure(0, weight=1)
         q_wrap.rowconfigure(0, weight=1)
-        cols = ("file", "reason", "guess", "ocr")
+        cols = ("status", "file", "reason", "guess", "ocr")
         self.q_tree = ttk.Treeview(q_wrap, columns=cols, show="headings")
         T.fit_columns(self.q_tree, (
+            ("status", "STATUS", 10, "w", False),
             ("file", "FIL", 26, "w", False),
-            ("reason", "VARFÖR OSÄKER", 34, "w", True),
+            ("reason", "VARFÖR OSÄKER", 28, "w", True),
             ("guess", "GISSNING", 16, "w", False),
             ("ocr", "LÄST VIA", 9, "w", False)))
         self.q_tree.grid(row=0, column=0, sticky="nsew", padx=(T.INNER, 0),
@@ -16806,6 +16794,8 @@ class App:
         läst = ("ocr" if d.extraction.used_ocr else (
             "text + logga" if getattr(d.extraction, "ocr_logo", False)
             else "text"))
+        if col == "status":
+            return d.status
         if col == "file":
             return d.path.name.casefold()
         if col == "reason":
@@ -16836,8 +16826,9 @@ class App:
             best = d.best
             läst = "OCR" if d.extraction.used_ocr else (
                 "text + logga" if getattr(d.extraction, "ocr_logo", False) else "text")
+            st_text = "✖ Fel" if d.status == "error" else "⚠ Granska"
             self.q_tree.insert("", "end", tags=("odd" if i % 2 else "even",), values=(
-                d.path.name, d.reason,
+                st_text, d.path.name, d.reason,
                 f"{best.name} ({best.score:g})" if best else "—", läst))
         n = len(self.queue)
         self.nb.tab(self.tab_review, text=f"Granska ({n})" if n else "Granska")
@@ -17401,16 +17392,17 @@ class App:
                     pady=(T.INNER, T.PAD))
         h_wrap.columnconfigure(0, weight=1)
         h_wrap.rowconfigure(0, weight=1)
-        cols = ("time", "file", "category", "score", "by", "matched")
+        cols = ("status", "time", "file", "category", "score", "by", "matched")
         self.h_tree = ttk.Treeview(h_wrap, columns=cols, show="headings",
                                    selectmode="extended")
         T.fit_columns(self.h_tree, (
+            ("status", "STATUS", 12, "w", False),
             ("time", "TID", 17, "w", False),
-            ("file", "FIL", 24, "w", False),
-            ("category", "KATEGORI", 15, "w", False),
+            ("file", "FIL", 22, "w", False),
+            ("category", "KATEGORI", 13, "w", False),
             ("score", "POÄNG", 5, "center", False),
             ("by", "BESLUT", 7, "w", False),
-            ("matched", "MATCHADE ORD", 24, "w", True)))
+            ("matched", "MATCHADE ORD", 22, "w", True)))
         self.h_tree.grid(row=0, column=0, sticky="nsew", padx=(T.INNER, 0),
                          pady=(T.INNER, 0))
         h_ysb = ttk.Scrollbar(h_wrap, orient="vertical",
@@ -17433,6 +17425,8 @@ class App:
 
     @staticmethod
     def _history_sort_key(ev: Dict[str, Any], col: str):
+        if col == "status":
+            return str(ev.get("action", ""))
         if col == "time":
             return str(ev.get("time", "") or "")
         if col == "file":
@@ -17470,8 +17464,9 @@ class App:
         self._history_shown = recent
         for i, ev in enumerate(recent):
             t = ev.get("time", "")[:19].replace("T", "  ")
+            st_text = "✓ Sorterad" if ev.get("action") == "copy" else "✓ Flyttad"
             self.h_tree.insert("", "end", tags=("odd" if i % 2 else "even",), values=(
-                t, Path(ev.get("source", "")).name, ev.get("category", ""),
+                st_text, t, Path(ev.get("source", "")).name, ev.get("category", ""),
                 f"{ev.get('score', 0):g}", ev.get("decided_by", ""),
                 ", ".join(ev.get("matched", []))[:80]))
 
