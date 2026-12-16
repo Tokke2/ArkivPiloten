@@ -1061,6 +1061,19 @@ class Rules:
                 "updated": now_iso(),
                 "categories": self.categories,
             })
+            
+            # Autouppdaterad månadsbackup av reglerna
+            try:
+                import datetime
+                import shutil
+                now = datetime.datetime.now()
+                month_dir = config_dir() / "backups" / "rules" / now.strftime("%Y") / now.strftime("%m")
+                month_dir.mkdir(parents=True, exist_ok=True)
+                backup_file = month_dir / f"rules_{now.strftime('%Y%m%d')}.json"
+                if not backup_file.exists():
+                    shutil.copy2(self.path, backup_file)
+            except Exception:
+                pass
 
     # -- uppslag ----------------------------------------------------------
     def names(self) -> List[str]:
