@@ -2934,6 +2934,8 @@ def list_pdfs(folder: Path, recursive: bool = False,
                 for entry in sc:
                     try:
                         if entry.is_dir(follow_symlinks=False):
+                            if entry.name.startswith("ArkivPiloten-Export-"):
+                                continue
                             if exc and _excluded_str(entry.path):
                                 continue
                             stack.append(entry.path)
@@ -4564,6 +4566,8 @@ class FolderWatcher:
                     for entry in sc:
                         try:
                             if not entry.is_dir(follow_symlinks=False):
+                                continue
+                            if entry.name.startswith("ArkivPiloten-Export-"):
                                 continue
                             if exc:
                                 pc = os.path.normcase(os.path.abspath(entry.path))
