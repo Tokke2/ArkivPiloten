@@ -11,8 +11,8 @@ files_to_update = [
     "README.md"
 ]
 
-current_version = "1.4.16"
-new_version = "1.4.17"
+current_version = "1.4.17"
+new_version = "1.4.18"
 
 for filename in files_to_update:
     path = Path(filename)
