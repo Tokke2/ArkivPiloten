@@ -65,7 +65,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 #: Programmets version. Höjs vid varje leverans.
-VERSION = "1.4.21"
+VERSION = "1.4.22"
 EXTRACTION_CACHE_SCHEMA = 4
 
 __all__ = [
@@ -1770,6 +1770,59 @@ def extract(path: Path, max_pages: int = 0, ocr_enabled: bool = True,
         res.error = res.error or f"{type(exc).__name__}: {exc}"
     return res
 
+
+
+# Ord som finns i nästan alla affärsdokument och därför är värdelösa som
+# stödord. Svenska + engelska.
+STOPWORDS = set("""
+och eller men att som det den de dem denna detta dessa vi ni jag du han hon
+är var vara varit blev blir bli har hade haft ha ska skall skulle kan kunde
+måste bör får fick få vid till från med för utan under över efter före mot
+per samt enligt genom om av på i en ett den där här när hur vad vem vilken
+inte icke ingen inget inga alla allt all andra annan annat samma egen egna
+faktura fakturan fakturor fakturanr fakturadatum fakturanummer kvitto
+order ordernummer ordernr orderbekräftelse offert offertnummer följesedel
+leverans leveransadress leveransdatum leveransvillkor fraktsedel packsedel
+kund kundnummer kundnr kundadress kontakt kontaktperson referens ert vårt
+er vår våra ers dnr diarienummer ärende ärendenummer
+belopp summa totalt total delsumma nettosumma bruttosumma netto brutto
+moms momsbelopp momssats momsreg momsregistreringsnummer vat exkl inkl
+öresavrundning avrundning rabatt rabattsats
+betalning betalningsvillkor betalningsdatum betalas dröjsmålsränta ränta
+förfallodatum förfallodag förfaller kredit debet saldo
+bankgiro plusgiro postgiro iban bic swift bank konto kontonummer
+organisationsnummer orgnr org sätesort säte styrelsens godkänd innehar
+f-skatt fskatt skattsedel registrerad registreringsnummer
+datum dag månad år vecka tid klockan sida sidan sidor antal styck st
+enhet pris enhetspris apris summa artikel artikelnummer artikelnr benämning
+beskrivning specifikation kvantitet mängd vikt volym
+adress postadress besöksadress postnummer postort ort land telefon tel
+telefax fax mobil epost email mail webb web www hemsida internet
+aktiebolag handelsbolag firma företag bolag avdelning enhet
+hej hejsan tack vänligen med vänliga hälsningar hälsningar mvh bifogas
+bifogad bilaga bilagor se nedan ovan enligt gäller avser
+the and for with from this that these those you your our their its
+invoice receipt order delivery customer number date page total amount
+sum net gross tax vat payment terms due bank account address phone email
+company ltd inc please thank thanks regards attached attachment note
+description quantity unit price item items reference
+anonymous unspecified untitled unknown document dokument reportlab opensource
+acrobat distiller ghostscript pdfcreator producer creator library layer
+ritning ritningar skiss underlag handling handlingar rapport protokoll
+avtal kontrakt anbud upphandling faktureringsadress fakturaadress
+foljesedel folisedel packlista plocklista returer reklamation
+orderbekraftelse ordererkannande bekraftelse erkannande
+projekt projektnummer etapp skala revidering rev version utgava
+kvartal period lopnummer serie batch parti
+drawing sketch contract agreement quote quotation tender proposal report
+project phase scale revision issue sheet total page confidential copy
+""".split())
+
+# OCR-/kopi-brus som aldrig är ett stödord (bättre matchning, rond 4).
+STOPWORDS.update({"kopia", "copy", "scanned", "ocr", "http", "www",
+                  "page", "sid", "skanning", "kopia av"})
+
+_ORGNR = re.compile(r"\b(\d{6})[-\u2013 ]?(\d{4})\b")
 
 
 def _luhn_ok(digits: str) -> bool:
