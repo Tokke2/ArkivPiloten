@@ -6258,6 +6258,30 @@ def _combobox_wheel(event, root=None) -> str:
         return "break"
     if _any_combobox_popdown_open(widget, root=root):
         return "break"
+        
+    if widget is not None and getattr(widget, "focus_displayof", None):
+        try:
+            if widget.focus_displayof() == widget:
+                # The combobox is focused (knapptryckt/markerad).
+                # Cycle the values natively.
+                if str(widget.cget("state")) != "disabled":
+                    vals = widget.cget("values")
+                    if vals:
+                        cur = widget.current()
+                        steps = _wheel_steps(event)
+                        if steps:
+                            if cur < 0:
+                                new_idx = 0 if steps > 0 else len(vals) - 1
+                            else:
+                                new_idx = cur + steps
+                            new_idx = max(0, min(len(vals) - 1, new_idx))
+                            if new_idx != cur:
+                                widget.current(new_idx)
+                                widget.event_generate("<<ComboboxSelected>>")
+                return "break"
+        except Exception:
+            pass
+            
     _scroll_enclosing_for_widget(widget, event, root=root)
     return "break"
 
@@ -11011,8 +11035,18 @@ class App:
         for canvas, _namn in getattr(self, "_scroll_canvases", []):
             if not self._widget_in_canvas(w, canvas):
                 continue
-            if _widget_scrolls_itself(w) and not _is_closed_real_combobox(w):
-                return ""
+            if _widget_scrolls_itself(w):
+                # If it's a combobox, we only let it scroll itself if it's focused.
+                # Otherwise, we scroll the canvas instead.
+                if _is_closed_real_combobox(w):
+                    try:
+                        if w.focus_displayof() == w:
+                            return ""
+                    except Exception:
+                        pass
+                else:
+                    return ""
+                    
             steg = _wheel_steps(event)
             if not steg:
                 return ""
