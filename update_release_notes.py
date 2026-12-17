@@ -5,14 +5,9 @@ import os
 with open("dist/BUILD-MANIFEST.json", "r") as f:
     manifest_data = f.read()
 
-notes = f"""Djupsökning direkt i din export!
+notes = f"""UI-städning: Den inbyggda sökfliken i gränssnittet har tagits bort till förmån för den nya och mycket snabbare `index.html`-djupsökningen som automatiskt genereras när du exporterar ditt arkiv.
 
-När du exporterar ditt arkiv via fliken **Start -> Exportera årsarkiv...** så bygger nu ArkivPiloten in en blixtsnabb, helt lokal sökmotor direkt i den skapade `index.html`-filen (Offline Mini-Google). Du kan nu dubbelklicka på filen och söka igenom innehållet i tusentals fakturor och kvitton på bråkdelen av en sekund, helt utan att ha ArkivPiloten igång.
-
-Nyheten stödjer även filtreringssyntax!
-Prova att skriva: `innehåll:skruvdragare år:2024` eller `namn:telia faktura` för att hitta exakt det du letar efter.
-
-*(Mindre fix: Inställningsfliken kan nu återigen skrollas smidigt med mushjulet även när rullgardinsmenyer ligger under pekaren.)*
+Detta gör appen snabbare och renare, samtidigt som sökningen blir kraftfullare och helt frikopplad från själva ArkivPiloten-programmet.
 
 <!-- ARKIVPILOTEN_BUILD_MANIFEST_BEGIN
 {manifest_data}
