@@ -5,14 +5,11 @@ import os
 with open("dist/BUILD-MANIFEST.json", "r") as f:
     manifest_data = f.read()
 
-notes = f"""Ny funktion: Zooma in i förhandsgranskningen 🔍
+notes = f"""Buggfix: Automatiska uppdateringsskriptet hämtas nu korrekt
 
-Ibland skannas ett finstilt kvitto eller en krånglig faktura, och den normala förhandsgranskningsrutan gör det svårt att tyda texten.
+Ett fel i GitHub Actions-flödet gjorde att filen `install_latest.py` (som används av `.bat`-filen för att sköta själva nedladdningen av uppdateringar) inte bifogades till den senaste releasen. Detta resulterade i att scriptet misslyckades med att ladda ner nästa uppdatering och istället returnerade felet: *"Kunde inte hämta skriptet. Kontrollera internetanslutningen och att github.com går att nå"*.
 
-Nu är hela förhandsvisningen i granskningskön interaktiv!
-* Du kan klicka på de nya `🔍+` och `🔍-` knapparna under bilden för att zooma in upp till 500% utan att bilden blir onödigt pixlig (vi använder ett högkvalitativt Lanczos-filter för att bibehålla textskärpan).
-* Ännu smidigare: Håll nere **Ctrl** på tangentbordet och snurra på **mushjulet** för att zooma in och ut precis som du är van vid från andra program.
-* När du zoomar in så att bilden blir större än fönstret dyker rullningslister upp automatiskt, och alla funktioner för att markera egna mallar fungerar självklart precis som förut även när bilden är zoomad.
+Filen är nu explicit tillagd i uppladdningssteget i `.github/workflows/release.yml`.
 
 <!-- ARKIVPILOTEN_BUILD_MANIFEST_BEGIN
 {manifest_data}

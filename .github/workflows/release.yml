@@ -24,6 +24,7 @@ jobs:
         with:
           files: |
             dist/*
+            tools/install_latest.py
           body_path: dist/notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
