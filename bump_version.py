@@ -11,8 +11,8 @@ files_to_update = [
     "README.md"
 ]
 
-current_version = "1.4.17"
-new_version = "1.4.18"
+current_version = "1.4.18"
+new_version = "1.4.19"
 
 for filename in files_to_update:
     path = Path(filename)
@@ -22,4 +22,4 @@ for filename in files_to_update:
     content = content.replace(current_version, new_version)
     path.write_text(content, encoding="utf-8")
 
-print(f"Bumpted version to {new_version}")
+print(f"Bumped version to {new_version}")

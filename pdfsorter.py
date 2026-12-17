@@ -102,7 +102,7 @@ except Exception:                     # pragma: no cover - trasig installation
 # ========================================================================
 
 APP_NAME = "ArkivPiloten"
-APP_VERSION = "1.4.18"
+APP_VERSION = "1.4.19"
 COPYRIGHT_NOTICE = "© 2026 Rickard Längkvist"
 
 #: Höjs bara om formatet på JSON-filerna ändras på ett icke bakåtkompatibelt
@@ -3908,6 +3908,27 @@ class SortEngine:
                                 f"Ignorerad: {reason}")
             with self.lock:
                 decision = decide(self.rules, ext, self.settings)
+                
+            if decision.status == "ask" and self.settings.get("ai_enabled", False):
+                try:
+                    import pdfsorter_read
+                    self.log(f"Frågar lokal AI (Ollama) för {path.name}...", "info")
+                    cat_names = [c["name"] for c in self.rules.categories if c.get("enabled", True)]
+                    ai_cat = pdfsorter_read.ask_ollama_category(ext.combined, cat_names)
+                    if ai_cat:
+                        decision.learned_hint = (ai_cat, "Lokal AI (Ollama)")
+                        self.log(f"Lokal AI föreslår '{ai_cat}' för {path.name}.", "info")
+                    else:
+                        self.log(f"Lokal AI kunde inte med säkerhet klassificera {path.name}.", "info")
+                        
+                    # Hämta stödord också
+                    self.log(f"Hämtar stödord via Lokal AI (Ollama) för {path.name}...", "info")
+                    ai_words = pdfsorter_read.ask_ollama_keywords(ext.combined)
+                    if ai_words:
+                        ext.metadata["ai_keywords"] = ",".join(ai_words)
+                        self.log(f"AI-stödord för {path.name}: {', '.join(ai_words)}", "info")
+                except Exception as e:
+                    self.log(f"Lokal AI misslyckades för {path.name}: {e}", "warn")
             breaks = getattr(ext, "document_breaks", [])
             if breaks and decision.status not in ("error", "ignored"):
                 plats = ", ".join(str(page) for page in breaks)
@@ -17110,6 +17131,13 @@ class App:
                 decision.extraction.combined, decision.path.name,
                 limit=int(self.settings.get("keywords_per_file", 25)),
                 existing=existing)
+                
+            ai_kws_str = decision.extraction.metadata.get("ai_keywords", "")
+            if ai_kws_str:
+                from pdfsorter_read import Candidate
+                for word in reversed([w.strip() for w in ai_kws_str.split(",") if w.strip()]):
+                    if not any(c.text.lower() == word.lower() for c in cands):
+                        cands.insert(0, Candidate(text=word, display=word, label="AI (Ollama)", score=99.0, count=1))
             session_log("granska",
                         f"Dialog öppnas för {decision.path.name} "
                         f"({i + 1}/{len(self.queue)}): {decision.reason}; "
@@ -17865,10 +17893,18 @@ class App:
         
         self.btn_ollama_install = ttk.Button(ai_controls, text="Installera Lokal AI (Ollama) automatiskt...", command=self._install_ollama)
         self.btn_ollama_install.grid(row=2, column=0, sticky="w", pady=(0, 4))
+        
+        self.var_ai_enabled = tk.BooleanVar(value=self.settings.get("ai_enabled", False))
+        self.var_ai_enabled.trace_add("write", lambda *_: self._save_ai_enabled())
+        ttk.Checkbutton(ai_controls, text="Aktivera Lokal AI-analys för okända dokument (Ollama)", variable=self.var_ai_enabled).grid(row=3, column=0, sticky="w", pady=(8, 0))
 
 
 
 
+
+    def _save_ai_enabled(self) -> None:
+        self.settings["ai_enabled"] = self.var_ai_enabled.get()
+        save_settings(self.settings)
 
     def _install_ollama(self) -> None:
         if not self.messagebox.askyesno(APP_NAME, "ArkivPiloten kommer nu att försöka ladda ner och installera Ollama (Lokal AI). Detta kan ta några minuter och kräver cirka 2-4 GB diskutrymme för modellen. Vill du fortsätta?", parent=self.root):
