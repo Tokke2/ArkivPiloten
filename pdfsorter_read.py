@@ -85,7 +85,7 @@ __all__ = [
     # datum - för sortering i årsmappar
     "find_document_date",
     # delar som matchningsmotorn behöver
-    "normalize", "search_extracted_pages", "compare_extracted_pages",
+    "normalize", 
     "_luhn_ok", "_recipient_zone", "_head_of",
     "_DOC_TYPE_WORDS", "_ID_HINT", "_RECIPIENT_MARKERS", "_looks_like_code",
 ]
@@ -1770,117 +1770,6 @@ def extract(path: Path, max_pages: int = 0, ocr_enabled: bool = True,
         res.error = res.error or f"{type(exc).__name__}: {exc}"
     return res
 
-
-
-def search_extracted_pages(path: Path, text: str, query: str,
-                           context: int = 90) -> List[Dict[str, Any]]:
-    """Return local, page-numbered literal-search hits from extracted PDF text."""
-    needle = str(query or "").strip().casefold()
-    if not needle:
-        return []
-    pages = (str(text or "").split("\f")
-             if "\f" in str(text or "") else [str(text or "")])
-    hits: List[Dict[str, Any]] = []
-    for page_number, page_text in enumerate(pages, 1):
-        folded = page_text.casefold()
-        start = 0
-        while len(hits) < 500:
-            index = folded.find(needle, start)
-            if index < 0:
-                break
-            left = max(0, index - max(0, int(context)))
-            right = min(len(page_text), index + len(needle) + max(0, int(context)))
-            snippet = " ".join(page_text[left:right].split())
-            if left:
-                snippet = "…" + snippet
-            if right < len(page_text):
-                snippet += "…"
-            hits.append({"path": str(path), "page": page_number,
-                         "snippet": snippet})
-            start = index + max(1, len(needle))
-        if len(hits) >= 500:
-            break
-    return hits
-
-
-def compare_extracted_pages(left_text: str, right_text: str,
-                            max_changes: int = 20) -> List[Dict[str, Any]]:
-    """Summarize changed/added/removed pages without altering either PDF."""
-    left_pages = (str(left_text or "").split("\f")
-                  if "\f" in str(left_text or "") else [str(left_text or "")])
-    right_pages = (str(right_text or "").split("\f")
-                   if "\f" in str(right_text or "") else [str(right_text or "")])
-    changes = []
-    for index in range(max(len(left_pages), len(right_pages))):
-        before = left_pages[index] if index < len(left_pages) else None
-        after = right_pages[index] if index < len(right_pages) else None
-        if before == after:
-            continue
-        if before is None:
-            kind = "added"
-        elif after is None:
-            kind = "removed"
-        else:
-            kind = "changed"
-        changes.append({"page": index + 1, "kind": kind,
-                        "before": " ".join((before or "").split())[:600],
-                        "after": " ".join((after or "").split())[:600]})
-        if len(changes) >= max(1, int(max_changes)):
-            break
-    return changes
-
-
-# Ord som finns i nästan alla affärsdokument och därför är värdelösa som
-# stödord. Svenska + engelska.
-STOPWORDS = set("""
-och eller men att som det den de dem denna detta dessa vi ni jag du han hon
-är var vara varit blev blir bli har hade haft ha ska skall skulle kan kunde
-måste bör får fick få vid till från med för utan under över efter före mot
-per samt enligt genom om av på i en ett den där här när hur vad vem vilken
-inte icke ingen inget inga alla allt all andra annan annat samma egen egna
-faktura fakturan fakturor fakturanr fakturadatum fakturanummer kvitto
-order ordernummer ordernr orderbekräftelse offert offertnummer följesedel
-leverans leveransadress leveransdatum leveransvillkor fraktsedel packsedel
-kund kundnummer kundnr kundadress kontakt kontaktperson referens ert vårt
-er vår våra ers dnr diarienummer ärende ärendenummer
-belopp summa totalt total delsumma nettosumma bruttosumma netto brutto
-moms momsbelopp momssats momsreg momsregistreringsnummer vat exkl inkl
-öresavrundning avrundning rabatt rabattsats
-betalning betalningsvillkor betalningsdatum betalas dröjsmålsränta ränta
-förfallodatum förfallodag förfaller kredit debet saldo
-bankgiro plusgiro postgiro iban bic swift bank konto kontonummer
-organisationsnummer orgnr org sätesort säte styrelsens godkänd innehar
-f-skatt fskatt skattsedel registrerad registreringsnummer
-datum dag månad år vecka tid klockan sida sidan sidor antal styck st
-enhet pris enhetspris apris summa artikel artikelnummer artikelnr benämning
-beskrivning specifikation kvantitet mängd vikt volym
-adress postadress besöksadress postnummer postort ort land telefon tel
-telefax fax mobil epost email mail webb web www hemsida internet
-aktiebolag handelsbolag firma företag bolag avdelning enhet
-hej hejsan tack vänligen med vänliga hälsningar hälsningar mvh bifogas
-bifogad bilaga bilagor se nedan ovan enligt gäller avser
-the and for with from this that these those you your our their its
-invoice receipt order delivery customer number date page total amount
-sum net gross tax vat payment terms due bank account address phone email
-company ltd inc please thank thanks regards attached attachment note
-description quantity unit price item items reference
-anonymous unspecified untitled unknown document dokument reportlab opensource
-acrobat distiller ghostscript pdfcreator producer creator library layer
-ritning ritningar skiss underlag handling handlingar rapport protokoll
-avtal kontrakt anbud upphandling faktureringsadress fakturaadress
-foljesedel folisedel packlista plocklista returer reklamation
-orderbekraftelse ordererkannande bekraftelse erkannande
-projekt projektnummer etapp skala revidering rev version utgava
-kvartal period lopnummer serie batch parti
-drawing sketch contract agreement quote quotation tender proposal report
-project phase scale revision issue sheet total page confidential copy
-""".split())
-
-# OCR-/kopi-brus som aldrig är ett stödord (bättre matchning, rond 4).
-STOPWORDS.update({"kopia", "copy", "scanned", "ocr", "http", "www",
-                  "page", "sid", "skanning", "kopia av"})
-
-_ORGNR = re.compile(r"\b(\d{6})[-\u2013 ]?(\d{4})\b")
 
 
 def _luhn_ok(digits: str) -> bool:
