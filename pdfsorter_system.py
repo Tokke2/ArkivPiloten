@@ -5405,6 +5405,8 @@ def export_year_archive(output_root: Path, dest_dir: Path,
     fel = 0
     pdfs = sorted(p for p in Path(output_root).rglob("*")
                   if p.is_file() and p.suffix.lower() == ".pdf")
+    import pdfsorter_read
+    docs_json = []
     for src in pdfs:
         rel = src.relative_to(Path(output_root))
         delar = rel.parts
@@ -5428,31 +5430,132 @@ def export_year_archive(output_root: Path, dest_dir: Path,
                            "fil": src.name, "sökväg": mål_rel.as_posix(),
                            "storlek": mål.stat().st_size, "sha": digest[:12]})
             log(f"Exporterade {mål_rel.as_posix()}")
+            try:
+                ext = pdfsorter_read.extract(src, max_pages=5, ocr_enabled=False)
+                docs_json.append({
+                    "filename": src.name,
+                    "rel_path": mål_rel.as_posix(),
+                    "category": kategori,
+                    "date": år,
+                    "text": ext.text.replace("\n", " ").replace("\r", ""),
+                    "searchable": (src.name + " " + kategori + " " + år + " " + ext.text).lower().replace("\n", " ")
+                })
+            except Exception:
+                pass
         except OSError as exc:
             fel += 1
             log(f"Kunde inte exportera {src}: {exc}")
     (rot / "checksums.sha256").write_text("\n".join(sha_lines) + "\n",
                                           encoding="utf-8")
-    rader = "\n".join(
-        f'<tr><td>{_html.escape(p["år"])}</td><td>{_html.escape(p["kategori"])}</td>'
-        f'<td><a href="{_html.escape(p["sökväg"])}">{_html.escape(p["fil"])}</a></td>'
-        f'<td>{p["storlek"]//1024} KB</td><td><code>{p["sha"]}…</code></td></tr>'
-        for p in poster)
-    index = f"""<!DOCTYPE html>
-<html lang="sv"><head><meta charset="utf-8">
-<title>ArkivPiloten - arkivexport {stamp}</title>
-<style>body{{font-family:system-ui,sans-serif;margin:2rem;background:#0f172a;color:#e2e8f0}}
-input{{padding:.5rem 1rem;width:24rem;border-radius:.5rem;border:1px solid #334155;background:#1e293b;color:#fff}}
-table{{border-collapse:collapse;margin-top:1rem}}td,th{{padding:.35rem .8rem;border-bottom:1px solid #1e293b;text-align:left}}
-a{{color:#7dd3fc}}</style></head><body>
-<h1>📁 ArkivPiloten - arkivexport</h1>
-<p>{len(poster)} filer · {stamp} · kontrollsummor i checksums.sha256</p>
-<input id="q" type="search" placeholder="Sök fil, kategori, år…" oninput="f()">
-<table id="t"><tr><th>År</th><th>Kategori</th><th>Fil</th><th>Storlek</th><th>SHA-256</th></tr>
-{rader}</table>
-<script>function f(){{const q=document.getElementById('q').value.toLowerCase();
-document.querySelectorAll('#t tr').forEach((r,i)=>{{if(i)r.style.display=r.textContent.toLowerCase().includes(q)?'':'none'}})}}</script>
-</body></html>"""
+    import json
+    docs_js = json.dumps(docs_json, ensure_ascii=False)
+    index = f'''<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ArkivPiloten - Djupsökning i export</title>
+<style>
+    body {{ font-family: system-ui, -apple-system, sans-serif; max-width: 1000px; margin: 40px auto; background: #0f172a; color: #e2e8f0; padding: 0 16px; }}
+    input {{ width: 100%; padding: 16px; font-size: 1.1em; border: 2px solid #334155; border-radius: 8px; box-sizing: border-box; margin-bottom: 20px; background: #1e293b; color: #fff; }}
+    input:focus {{ outline: none; border-color: #38bdf8; box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2); }}
+    .result {{ background: #1e293b; padding: 20px; border-radius: 8px; margin-bottom: 12px; border: 1px solid #334155; }}
+    .result h3 {{ margin: 0 0 8px 0; font-size: 1.1em; }}
+    .result h3 a {{ color: #38bdf8; text-decoration: none; }}
+    .result h3 a:hover {{ text-decoration: underline; }}
+    .meta {{ font-size: 0.9em; color: #94a3b8; margin-bottom: 8px; }}
+    .snippet {{ font-size: 0.95em; color: #cbd5e1; line-height: 1.5; }}
+    mark {{ background-color: #fef08a; color: #000; padding: 0 2px; border-radius: 2px; font-weight: 500; }}
+    .stats {{ margin-bottom: 20px; color: #94a3b8; }}
+</style>
+</head>
+<body>
+    <h1>📁 ArkivPiloten - Offline Djupsökning</h1>
+    <div class="stats">Totalt {len(poster)} exporterade dokument i {stamp}. All sökning sker lokalt i webbläsaren.</div>
+    
+    <input type="text" id="q" placeholder="Sök... t.ex. 'namn:telia faktura' eller 'innehåll:bredband'" autofocus>
+    <div id="status" class="meta"></div>
+    <div id="results"></div>
+
+    <script>
+    const docs = {docs_js};
+    
+    function performSearch() {{
+        const q = document.getElementById('q').value.toLowerCase().trim();
+        const resultsDiv = document.getElementById('results');
+        const statusDiv = document.getElementById('status');
+        
+        if (!q) {{
+            resultsDiv.innerHTML = '<div class="meta" style="padding:20px; text-align:center;">Skriv något för att söka i arkivet.</div>';
+            statusDiv.textContent = `Redo att söka i ${{docs.length}} dokument.`;
+            return;
+        }}
+        
+        const terms = q.split(/\s+/);
+        const matches = [];
+        
+        for (const doc of docs) {{
+            let isMatch = true;
+            for (const term of terms) {{
+                let targetText = doc.searchable;
+                let searchWord = term;
+                
+                if (term.includes(':')) {{
+                    const [field, val] = term.split(':', 2);
+                    if (field === 'namn' || field === 'kategori') {{
+                        targetText = doc.category.toLowerCase();
+                        searchWord = val;
+                    }} else if (field === 'år' || field === 'datum') {{
+                        targetText = doc.date;
+                        searchWord = val;
+                    }} else if (field === 'innehåll' || field === 'text') {{
+                        targetText = doc.text.toLowerCase();
+                        searchWord = val;
+                    }}
+                }}
+                
+                if (!targetText.includes(searchWord)) {{
+                    isMatch = false;
+                    break;
+                }}
+            }}
+            
+            if (isMatch) {{
+                matches.push(doc);
+            }}
+        }}
+        
+        statusDiv.textContent = `Hittade ${{matches.length}} träffar.`;
+        
+        function getSnippet(text, query) {{
+            if (!query) return text.substring(0, 200) + '...';
+            const idx = text.toLowerCase().indexOf(query.toLowerCase());
+            if (idx === -1) return text.substring(0, 200) + '...';
+            const start = Math.max(0, idx - 80);
+            const end = Math.min(text.length, idx + query.length + 80);
+            let snip = text.substring(start, end);
+            if (start > 0) snip = '...' + snip;
+            if (end < text.length) snip = snip + '...';
+            const safeQuery = query.replace(/[.*+?^${{}}()|[\]\\]/g, '\\\\$&');
+            return snip.replace(new RegExp(safeQuery, 'gi'), '<mark>$&</mark>');
+        }}
+        
+        const highlightTerm = terms.find(t => !t.includes(':')) || (terms[0] && terms[0].split(':')[1]) || '';
+        
+        resultsDiv.innerHTML = matches.slice(0, 100).map(doc => `
+            <div class="result">
+                <h3><a href="${{doc.rel_path}}" target="_blank">${{doc.filename}}</a></h3>
+                <div class="meta">${{doc.category}} &bull; ${{doc.date}}</div>
+                <div class="snippet">${{getSnippet(doc.text, highlightTerm)}}</div>
+            </div>
+        `).join('');
+    }}
+    
+    document.getElementById('q').addEventListener('input', performSearch);
+    performSearch();
+    </script>
+</body>
+</html>'''
     (rot / "index.html").write_text(index, encoding="utf-8")
     return {"mapp": str(rot), "filer": len(poster), "fel": fel}
 
