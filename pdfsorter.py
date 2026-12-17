@@ -102,7 +102,7 @@ except Exception:                     # pragma: no cover - trasig installation
 # ========================================================================
 
 APP_NAME = "ArkivPiloten"
-APP_VERSION = "1.4.21"
+APP_VERSION = "1.4.23"
 COPYRIGHT_NOTICE = "© 2026 Rickard Längkvist"
 
 #: Höjs bara om formatet på JSON-filerna ändras på ett icke bakåtkompatibelt
@@ -4403,6 +4403,15 @@ class SortEngine:
             if not s.get("dry_run", False):
                 self._remember_content_file(Path(target), source_hash)
                 self._remember_invoice_identity(Path(target), invoice_key)
+                # Live update the HTML search index
+                try:
+                    import pdfsorter_system
+                    year = Path(target).parent.name if Path(target).parent.name.isdigit() else str(datetime.now().year)
+                    pdfsorter_system.update_live_search_index(
+                        Path(s["output_dir"]), Path(target), category, year, decision.extraction.text
+                    )
+                except Exception as e:
+                    self.log(f"Kunde inte uppdatera djupsökningen: {e}", "warn")
             # Filen ligger inte kvar på sin gamla plats - släpp den ur cachen
             # så att minnet inte fylls av poster som aldrig kan träffa igen.
             TEXT_CACHE.forget(decision.path)

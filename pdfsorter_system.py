@@ -80,7 +80,7 @@ __all__ = [
 ]
 
 APP_NAME = "ArkivPiloten"
-APP_VERSION = "1.4.21"
+APP_VERSION = "1.4.23"
 
 def _mod_versions_line() -> str:
     """Versioner för alla fem modulerna (felsökning/support)."""
@@ -5736,3 +5736,204 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+def update_live_search_index(archive_root: Path, target_path: Path, category: str, 
+                             year: str, text: str) -> None:
+    """Uppdaterar både huvudindexet och mappens eget sökindex med den nya filen."""
+    import json
+    import re
+    
+    if not target_path.exists():
+        return
+        
+    try:
+        rel_path = target_path.relative_to(archive_root)
+    except ValueError:
+        return # Not inside archive_root
+        
+    filename = target_path.name
+    clean_text = str(text or "").replace('\n', ' ').replace('\r', '')
+    searchable = f"{filename} {category} {year} {clean_text}".lower().replace('\n', ' ')
+    
+    doc = {
+        "filename": filename,
+        "rel_path": rel_path.as_posix(),
+        "category": category,
+        "date": year,
+        "text": clean_text,
+        "searchable": searchable
+    }
+    
+    def _update_html(html_path: Path, doc_copy: dict, title: str, depth: int = 0):
+        # Generate breadcrumb links based on depth
+        nav_html = ""
+        if depth == 1:
+            nav_html = '<div style="margin-bottom:10px;"><a href="../Sök i arkivet.html" style="color:#38bdf8; text-decoration:none;">&larr; Tillbaka till hela arkivet</a></div>'
+        elif depth == 2:
+            cat_name = doc_copy["category"]
+            nav_html = f'<div style="margin-bottom:10px;"><a href="../../Sök i arkivet.html" style="color:#38bdf8; text-decoration:none;">Arkivet</a> &rsaquo; <a href="../Sök i {cat_name}.html" style="color:#38bdf8; text-decoration:none;">{cat_name}</a></div>'
+
+        if not html_path.exists():
+            docs = []
+        else:
+            try:
+                content = html_path.read_text(encoding="utf-8")
+                match = re.search(r'const docs = (\[.*?\]);', content, re.DOTALL)
+                if match:
+                    docs = json.loads(match.group(1))
+                else:
+                    docs = []
+            except Exception:
+                docs = []
+                
+        # Update or append
+        rel = doc_copy["rel_path"]
+        found = False
+        for i, d in enumerate(docs):
+            if d.get("rel_path") == rel:
+                docs[i] = doc_copy
+                found = True
+                break
+        if not found:
+            docs.append(doc_copy)
+            
+        docs_js = json.dumps(docs, ensure_ascii=False)
+        
+        html = f'''<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ArkivPiloten - {title}</title>
+<style>
+    body {{ font-family: system-ui, -apple-system, sans-serif; max-width: 1000px; margin: 40px auto; background: #0f172a; color: #e2e8f0; padding: 0 16px; }}
+    input {{ width: 100%; padding: 16px; font-size: 1.1em; border: 2px solid #334155; border-radius: 8px; box-sizing: border-box; margin-bottom: 20px; background: #1e293b; color: #fff; }}
+    input:focus {{ outline: none; border-color: #38bdf8; box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2); }}
+    .result {{ background: #1e293b; padding: 20px; border-radius: 8px; margin-bottom: 12px; border: 1px solid #334155; }}
+    .result h3 {{ margin: 0 0 8px 0; font-size: 1.1em; }}
+    .result h3 a {{ color: #38bdf8; text-decoration: none; }}
+    .result h3 a:hover {{ text-decoration: underline; }}
+    .meta {{ font-size: 0.9em; color: #94a3b8; margin-bottom: 8px; }}
+    .snippet {{ font-size: 0.95em; color: #cbd5e1; line-height: 1.5; }}
+    mark {{ background-color: #fef08a; color: #000; padding: 0 2px; border-radius: 2px; font-weight: 500; }}
+    .stats {{ margin-bottom: 20px; color: #94a3b8; }}
+</style>
+</head>
+<body>
+    {nav_html}
+    <h1>📁 {title}</h1>
+    <div class="stats">Offline djupsökning bland <span id="count">{len(docs)}</span> dokument.</div>
+    
+    <input type="text" id="q" placeholder="Sök... t.ex. 'namn:telia faktura' eller 'innehåll:bredband'" autofocus>
+    <div id="status" class="meta"></div>
+    <div id="results"></div>
+
+    <script>
+    const docs = {docs_js};
+    
+    function performSearch() {{
+        const q = document.getElementById('q').value.toLowerCase().trim();
+        const resultsDiv = document.getElementById('results');
+        const statusDiv = document.getElementById('status');
+        
+        if (!q) {{
+            resultsDiv.innerHTML = '<div class="meta" style="padding:20px; text-align:center;">Skriv något för att söka.</div>';
+            statusDiv.textContent = `Redo att söka i ${{docs.length}} dokument.`;
+            return;
+        }}
+        
+        const terms = q.split(/\\s+/);
+        const matches = [];
+        
+        for (const doc of docs) {{
+            let isMatch = true;
+            for (const term of terms) {{
+                let targetText = doc.searchable;
+                let searchWord = term;
+                
+                if (term.includes(':')) {{
+                    const [field, val] = term.split(':', 2);
+                    if (field === 'namn' || field === 'kategori') {{
+                        targetText = doc.category.toLowerCase();
+                        searchWord = val;
+                    }} else if (field === 'år' || field === 'datum') {{
+                        targetText = doc.date;
+                        searchWord = val;
+                    }} else if (field === 'innehåll' || field === 'text') {{
+                        targetText = doc.text.toLowerCase();
+                        searchWord = val;
+                    }}
+                }}
+                
+                if (!targetText.includes(searchWord)) {{
+                    isMatch = false;
+                    break;
+                }}
+            }}
+            
+            if (isMatch) {{
+                matches.push(doc);
+            }}
+        }}
+        
+        statusDiv.textContent = `Hittade ${{matches.length}} träffar.`;
+        
+        function getSnippet(text, query) {{
+            if (!query) return text.substring(0, 200) + '...';
+            const idx = text.toLowerCase().indexOf(query.toLowerCase());
+            if (idx === -1) return text.substring(0, 200) + '...';
+            const start = Math.max(0, idx - 80);
+            const end = Math.min(text.length, idx + query.length + 80);
+            let snip = text.substring(start, end);
+            if (start > 0) snip = '...' + snip;
+            if (end < text.length) snip = snip + '...';
+            const safeQuery = query.replace(/[.*+?^${{}}()|[\\]\\\\]/g, '\\\\$&');
+            return snip.replace(new RegExp(safeQuery, 'gi'), '<mark>$&</mark>');
+        }}
+        
+        const highlightTerm = terms.find(t => !t.includes(':')) || (terms[0] && terms[0].split(':')[1]) || '';
+        
+        resultsDiv.innerHTML = matches.slice(0, 100).map(doc => `
+            <div class="result">
+                <h3><a href="${{doc.rel_path}}" target="_blank">${{doc.filename}}</a></h3>
+                <div class="meta">${{doc.category}} &bull; ${{doc.date}}</div>
+                <div class="snippet">${{getSnippet(doc.text, highlightTerm)}}</div>
+            </div>
+        `).join('');
+    }}
+    
+    document.getElementById('q').addEventListener('input', performSearch);
+    performSearch();
+    </script>
+</body>
+</html>'''
+        try:
+            html_path.write_text(html, encoding="utf-8")
+        except Exception:
+            pass
+
+    # Update Main Index
+    main_index = archive_root / "Sök i arkivet.html"
+    _update_html(main_index, doc, "Sök i hela arkivet", 0)
+    
+    # Update Category Index
+    cat_dir = archive_root / target_path.relative_to(archive_root).parts[0]
+    cat_index = cat_dir / f"Sök i {category}.html"
+    
+    cat_doc = doc.copy()
+    try:
+        cat_doc["rel_path"] = target_path.relative_to(cat_dir).as_posix()
+        _update_html(cat_index, cat_doc, f"Sök i {category}", 1)
+    except ValueError:
+        pass
+
+    # Update Subfolder Index (e.g. Year)
+    sub_dir = target_path.parent
+    if sub_dir != cat_dir and sub_dir != archive_root:
+        sub_index = sub_dir / f"Sök i {sub_dir.name}.html"
+        sub_doc = doc.copy()
+        try:
+            sub_doc["rel_path"] = target_path.relative_to(sub_dir).as_posix()
+            _update_html(sub_index, sub_doc, f"Sök i {sub_dir.name}", 2)
+        except ValueError:
+            pass

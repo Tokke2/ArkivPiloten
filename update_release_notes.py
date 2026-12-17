@@ -5,9 +5,13 @@ import os
 with open("dist/BUILD-MANIFEST.json", "r") as f:
     manifest_data = f.read()
 
-notes = f"""UI-städning: Den inbyggda sökfliken i gränssnittet har tagits bort till förmån för den nya och mycket snabbare `index.html`-djupsökningen som automatiskt genereras när du exporterar ditt arkiv.
+notes = f"""Buggfix: Återställde av misstag raderade ordlistor.
 
-Detta gör appen snabbare och renare, samtidigt som sökningen blir kraftfullare och helt frikopplad från själva ArkivPiloten-programmet.
+I den föregående versionen där sökgränssnittet i appen raderades (till förmån för det mycket bättre lokala webbgränssnittet), kom städskriptet av misstag åt några hårdkodade STOPPORD (`STOPWORDS`) och regeln för uträkning av organisationsnummer. 
+
+Detta gjorde att appen, precis som skärmdumpen från PayPamin Flow visar, kraschade och visade felmeddelandet att "Filen pdfsorter_read.py saknas." fastän den låg där, eftersom den kraschade vid inladdningen av modulerna.
+
+Dessa är nu återställda och ArkivPiloten startar och rullar felfritt igen.
 
 <!-- ARKIVPILOTEN_BUILD_MANIFEST_BEGIN
 {manifest_data}
