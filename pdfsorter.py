@@ -102,7 +102,7 @@ except Exception:                     # pragma: no cover - trasig installation
 # ========================================================================
 
 APP_NAME = "ArkivPiloten"
-APP_VERSION = "1.4.23"
+APP_VERSION = "1.4.24"
 COPYRIGHT_NOTICE = "© 2026 Rickard Längkvist"
 
 #: Höjs bara om formatet på JSON-filerna ändras på ett icke bakåtkompatibelt
@@ -6873,11 +6873,38 @@ class ReviewDialog:
                 prev, text="Laddar förhandsvisning från original-PDF…",
                 style="CardHead.TLabel")
             self._prev_status.grid(row=0, column=0, sticky="w", padx=12, pady=(8, 0))
+            self._prev_zoom = 1.0
+            self._prev_img_frame = ttk.Frame(prev)
+            self._prev_img_frame.grid(row=1, column=0, sticky="nsew", padx=12, pady=8)
+            self._prev_img_frame.rowconfigure(0, weight=1)
+            self._prev_img_frame.columnconfigure(0, weight=1)
+            self._prev_img_frame.grid_propagate(False) # Keep fixed layout container size
+            
             self._prev_img = tk.Canvas(
-                prev, background=self.C["surface_sunk"], highlightthickness=0,
+                self._prev_img_frame, background=self.C["surface_sunk"], highlightthickness=0,
                 borderwidth=0, cursor="crosshair")
-            self._prev_img.grid(row=1, column=0, sticky="nsew", padx=12, pady=8)
+            self._prev_img.grid(row=0, column=0, sticky="nsew")
+            
+            self._prev_vscroll = ttk.Scrollbar(self._prev_img_frame, orient="vertical", command=self._prev_img.yview)
+            self._prev_hscroll = ttk.Scrollbar(self._prev_img_frame, orient="horizontal", command=self._prev_img.xview)
+            self._prev_img.configure(yscrollcommand=self._prev_vscroll.set, xscrollcommand=self._prev_hscroll.set)
+            
             self._prev_img.bind("<ButtonPress-1>", self._template_draw_start)
+            
+            def _on_ctrl_wheel(event):
+                try:
+                    delta = getattr(event, "delta", 0)
+                    if delta > 0 or getattr(event, "num", 0) == 4:
+                        self._zoom_preview(1.25)
+                    elif delta < 0 or getattr(event, "num", 0) == 5:
+                        self._zoom_preview(0.8)
+                except Exception:
+                    pass
+                return "break"
+                
+            self._prev_img.bind("<Control-MouseWheel>", _on_ctrl_wheel)
+            self._prev_img.bind("<Control-Button-4>", _on_ctrl_wheel)
+            self._prev_img.bind("<Control-Button-5>", _on_ctrl_wheel)
             self._prev_img.bind("<B1-Motion>", self._template_draw_motion)
             self._prev_img.bind("<ButtonRelease-1>", self._template_draw_end)
             self._template_drawing = False
@@ -6885,6 +6912,25 @@ class ReviewDialog:
             self._template_start = None
             self._template_target = ""
             self._prev_display_size = (0, 0)
+            
+            def _update_prev_scrolls(_e=None):
+                try:
+                    bbox = self._prev_img.bbox("all")
+                    if not bbox: return
+                    w, h = bbox[2], bbox[3]
+                    cw = self._prev_img.winfo_width()
+                    ch = self._prev_img.winfo_height()
+                    if h > ch:
+                        self._prev_vscroll.grid(row=0, column=1, sticky="ns")
+                    else:
+                        self._prev_vscroll.grid_remove()
+                    if w > cw:
+                        self._prev_hscroll.grid(row=1, column=0, sticky="ew")
+                    else:
+                        self._prev_hscroll.grid_remove()
+                except Exception:
+                    pass
+            self._prev_img.bind("<Configure>", _update_prev_scrolls, add="+")
             nav = ttk.Frame(prev, style="CardInner.TFrame")
             nav.grid(row=1, column=1, sticky="ns", padx=(0, 8), pady=8)
             self._prev_pil: List[Any] = []
@@ -6905,7 +6951,13 @@ class ReviewDialog:
                 nav, text="↷ 90°", width=6,
                 command=lambda: self._rotate_preview(-90))
             rotate_right.pack(pady=2)
-            self._preview_tool_buttons = [rotate_left, rotate_right]
+            
+            zoom_in = ttk.Button(nav, text="🔍+", width=6, command=lambda: self._zoom_preview(1.25))
+            zoom_out = ttk.Button(nav, text="🔍-", width=6, command=lambda: self._zoom_preview(0.8))
+            zoom_in.pack(pady=(8, 2))
+            zoom_out.pack(pady=2)
+            
+            self._preview_tool_buttons = [rotate_left, rotate_right, zoom_in, zoom_out]
             tools = ttk.Frame(prev, style="CardInner.TFrame")
             tools.grid(row=2, column=0, columnspan=2, sticky="ew",
                        padx=12, pady=(0, 6))
@@ -7765,6 +7817,13 @@ class ReviewDialog:
         self._prev_rotation = (getattr(self, "_prev_rotation", 0) + degrees) % 360
         self._prev_show(getattr(self, "_prev_page", 0))
 
+    def _zoom_preview(self, factor: float) -> None:
+        current = getattr(self, "_prev_zoom", 1.0)
+        new_zoom = max(0.2, min(5.0, current * factor))
+        if abs(new_zoom - current) > 0.01:
+            self._prev_zoom = new_zoom
+            self._prev_show(getattr(self, "_prev_page", 0))
+
     def _replace_original_with_rotation(self) -> None:
         angle = int(getattr(self, "_prev_rotation", 0)) % 360
         if angle == 0:
@@ -7884,10 +7943,21 @@ class ReviewDialog:
                            if getattr(self, "_review_two_columns", False)
                            else content_width - 80)
             max_w = max(160, min(int(round(760 * dpi_factor)), thumb_width))
+            # Tillämpa zoom-faktor
+            zoom = getattr(self, "_prev_zoom", 1.0)
+            target_w = int(max_w * zoom)
+            target_h = int(getattr(self, "_preview_max_height", 160) * zoom)
+            
+            # Sätt img_frame dimensioner en gång till default för att inte krascha grid layout
+            try:
+                if zoom == 1.0:
+                    self._prev_img_frame.configure(width=max_w, height=getattr(self, "_preview_max_height", 160))
+            except Exception:
+                pass
+
             # LANCZOS i stället för förvald NEAREST + lätt skärpning: texten
             # i bilden blir tydligt skarpare, särskilt på HiDPI-skärmar.
-            pil.thumbnail((max_w, getattr(self, "_preview_max_height", 160)),
-                          resample=Image.LANCZOS)
+            pil.thumbnail((target_w, target_h), resample=Image.LANCZOS)
             try:
                 sharpened = pil.filter(
                     ImageFilter.UnsharpMask(radius=0.55, percent=50, threshold=3))
@@ -7953,9 +8023,12 @@ class ReviewDialog:
             self._prev_pages[:] = [foto]       # behåll bara aktuell sida
             self._prev_display_size = pil.size
             self._prev_img.delete("all")
-            self._prev_img.configure(width=pil.width, height=pil.height)
+            # Om zoom == 1.0, låt Canvas sätta sin reqsize till bilden så att rutan blir exakt
+            if getattr(self, "_prev_zoom", 1.0) == 1.0:
+                self._prev_img.configure(width=pil.width, height=pil.height)
             self._prev_img.create_image(0, 0, image=foto, anchor="nw",
                                         tags=("preview",))
+            self._prev_img.configure(scrollregion=(0, 0, pil.width, pil.height))
             self._prev_info.configure(
                 text=f"Sida {i + 1}/{len(self._prev_pil)} · {rotation}°")
         except Exception:
@@ -8024,14 +8097,16 @@ class ReviewDialog:
     def _template_draw_start(self, event):
         if not getattr(self, "_template_drawing", False):
             return ""
+        cx = self._prev_img.canvasx(event.x)
+        cy = self._prev_img.canvasy(event.y)
         width, height = getattr(self, "_prev_display_size", (0, 0))
-        if not (0 <= event.x <= width and 0 <= event.y <= height):
+        if not (0 <= cx <= width and 0 <= cy <= height):
             return "break"
-        self._template_start = (event.x, event.y)
+        self._template_start = (cx, cy)
         if self._template_rect is not None:
             self._prev_img.delete(self._template_rect)
         self._template_rect = self._prev_img.create_rectangle(
-            event.x, event.y, event.x, event.y,
+            cx, cy, cx, cy,
             outline=self.C["accent"], width=2, dash=(4, 2),
             tags=("template-selection",))
         return "break"
@@ -8040,9 +8115,11 @@ class ReviewDialog:
         if (not getattr(self, "_template_drawing", False)
                 or self._template_start is None or self._template_rect is None):
             return ""
+        cx = self._prev_img.canvasx(event.x)
+        cy = self._prev_img.canvasy(event.y)
         width, height = self._prev_display_size
-        x = max(0, min(width, event.x))
-        y = max(0, min(height, event.y))
+        x = max(0, min(width, cx))
+        y = max(0, min(height, cy))
         start_x, start_y = self._template_start
         self._prev_img.coords(self._template_rect, start_x, start_y, x, y)
         return "break"
@@ -8051,9 +8128,11 @@ class ReviewDialog:
         if (not getattr(self, "_template_drawing", False)
                 or self._template_start is None):
             return ""
+        cx = self._prev_img.canvasx(event.x)
+        cy = self._prev_img.canvasy(event.y)
         width, height = self._prev_display_size
-        x = max(0, min(width, event.x))
-        y = max(0, min(height, event.y))
+        x = max(0, min(width, cx))
+        y = max(0, min(height, cy))
         x0, x1 = sorted((self._template_start[0], x))
         y0, y1 = sorted((self._template_start[1], y))
         self._template_drawing = False

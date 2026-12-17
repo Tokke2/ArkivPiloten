@@ -5,13 +5,14 @@ import os
 with open("dist/BUILD-MANIFEST.json", "r") as f:
     manifest_data = f.read()
 
-notes = f"""Buggfix: Återställde av misstag raderade ordlistor.
+notes = f"""Ny funktion: Zooma in i förhandsgranskningen 🔍
 
-I den föregående versionen där sökgränssnittet i appen raderades (till förmån för det mycket bättre lokala webbgränssnittet), kom städskriptet av misstag åt några hårdkodade STOPPORD (`STOPWORDS`) och regeln för uträkning av organisationsnummer. 
+Ibland skannas ett finstilt kvitto eller en krånglig faktura, och den normala förhandsgranskningsrutan gör det svårt att tyda texten.
 
-Detta gjorde att appen, precis som skärmdumpen från PayPamin Flow visar, kraschade och visade felmeddelandet att "Filen pdfsorter_read.py saknas." fastän den låg där, eftersom den kraschade vid inladdningen av modulerna.
-
-Dessa är nu återställda och ArkivPiloten startar och rullar felfritt igen.
+Nu är hela förhandsvisningen i granskningskön interaktiv!
+* Du kan klicka på de nya `🔍+` och `🔍-` knapparna under bilden för att zooma in upp till 500% utan att bilden blir onödigt pixlig (vi använder ett högkvalitativt Lanczos-filter för att bibehålla textskärpan).
+* Ännu smidigare: Håll nere **Ctrl** på tangentbordet och snurra på **mushjulet** för att zooma in och ut precis som du är van vid från andra program.
+* När du zoomar in så att bilden blir större än fönstret dyker rullningslister upp automatiskt, och alla funktioner för att markera egna mallar fungerar självklart precis som förut även när bilden är zoomad.
 
 <!-- ARKIVPILOTEN_BUILD_MANIFEST_BEGIN
 {manifest_data}
