@@ -102,7 +102,7 @@ except Exception:                     # pragma: no cover - trasig installation
 # ========================================================================
 
 APP_NAME = "ArkivPiloten"
-APP_VERSION = "1.4.19"
+APP_VERSION = "1.4.20"
 COPYRIGHT_NOTICE = "© 2026 Rickard Längkvist"
 
 #: Höjs bara om formatet på JSON-filerna ändras på ett icke bakåtkompatibelt
