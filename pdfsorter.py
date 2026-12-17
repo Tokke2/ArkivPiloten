@@ -13858,7 +13858,10 @@ class App:
         nivå ner. Återanvänder list_pdfs så att undantagsmappar och
         ignoreringsregler gäller lika dan här.
         """
-        exc = self.settings.get("exclude_dirs", []) or []
+        exc = list(self.settings.get("exclude_dirs", []) or [])
+        out_dir = self.settings.get("output_dir")
+        if out_dir:
+            exc.append(out_dir)
         total = 0
         for d in self.input_dirs():
             rec = list_pdfs(Path(d), True, exc)
@@ -14095,13 +14098,18 @@ class App:
         if not self._validate_dirs(quiet=quiet):
             return False
         dirs = [Path(d) for d in self.input_dirs() if Path(d).is_dir()]
+        out_dir = self.settings.get("output_dir")
+        exc = list(self.settings.get("exclude_dirs", []))
+        if out_dir:
+            exc.append(out_dir)
+            
         self.watcher = MultiFolderWatcher(
             dirs,
             on_file=self._on_watched_file,
             interval=float(self.settings.get("watch_interval", 5.0)),
             stable_seconds=float(self.settings.get("stable_seconds", 3.0)),
             recursive=bool(self.settings.get("recursive", False)),
-            excludes=self.settings.get("exclude_dirs", []),
+            excludes=exc,
         )
         self.watcher.start()
         self.btn_watch.configure(text="Stoppa bevakning")
@@ -17289,7 +17297,10 @@ class App:
 
         for d in self.queue:
             add(d.path)
-        exc = self.settings.get("exclude_dirs", [])
+        exc = list(self.settings.get("exclude_dirs", []))
+        out_dir = self.settings.get("output_dir")
+        if out_dir:
+            exc.append(out_dir)
         for folder in self.input_dirs():
             for f in list_pdfs(Path(folder),
                                self.settings.get("recursive", False), exc):
@@ -20959,6 +20970,10 @@ def run_cli(args: argparse.Namespace) -> int:
             emit("\nAvslutad.")
         return 0
 
+    out_dir = settings.get("output_dir")
+    if out_dir:
+        excludes = list(excludes or [])
+        excludes.append(out_dir)
     files = list_pdfs(indir, bool(settings.get("recursive", False)), excludes)
     emit(f"{len(files)} PDF-filer i {indir}")
     for path in files:
