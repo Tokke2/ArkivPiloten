@@ -11107,26 +11107,36 @@ class App:
 
         inre = ttk.Frame(canvas, style="TFrame")
         inre.columnconfigure(0, weight=1)
+        # We need the inner frame to expand vertically if it's smaller than the canvas.
+        # However, grid geometry manager won't expand rows if the parent is a canvas window,
+        # unless we explicitly set the height of the window item to match the canvas.
         fönster = canvas.create_window((0, 0), window=inre, anchor="nw")
-        inre.bind("<Configure>",
-                  lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.bind("<Configure>",
-                    lambda e: canvas.itemconfigure(fönster, width=e.width))
 
-        # Rullningslisten visas bara när det finns något att rulla till.
         def _uppdatera(_e=None):
             try:
-                behövs = inre.winfo_reqheight() > canvas.winfo_height()
+                ch = canvas.winfo_height()
+                reqh = inre.winfo_reqheight()
+                
+                # Make the inner frame at least as tall as the canvas so things expand
+                if ch > reqh:
+                    canvas.itemconfigure(fönster, height=ch)
+                else:
+                    canvas.itemconfigure(fönster, height="") # use natural height
+                    
+                canvas.configure(scrollregion=canvas.bbox("all"))
+                
+                if reqh > ch:
+                    rull.grid()
+                else:
+                    rull.grid_remove()
             except Exception:
-                return
-            if behövs:
-                rull.grid()
-            else:
-                rull.grid_remove()
+                pass
 
-        canvas.bind("<Configure>", lambda e: (canvas.itemconfigure(
-            fönster, width=e.width), _uppdatera()), add="+")
-        inre.bind("<Configure>", lambda e: _uppdatera(), add="+")
+        canvas.bind("<Configure>", lambda e: (
+            canvas.itemconfigure(fönster, width=e.width),
+            _uppdatera()
+        ), add="+")
+        inre.bind("<Configure>", _uppdatera, add="+")
 
         self._scroll_canvases.append((canvas, namn))
         return inre

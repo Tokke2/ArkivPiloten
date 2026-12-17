@@ -5,11 +5,11 @@ import os
 with open("dist/BUILD-MANIFEST.json", "r") as f:
     manifest_data = f.read()
 
-notes = f"""Ny funktion: Skrolla bland flikarna! 🐭
+notes = f"""UX-justering: Hela innehållet i flikarna rullar nu vertikalt 📜
 
-Du kan nu enkelt och blixtsnabbt byta mellan de olika flikarna i ArkivPiloten (Start, Granska, Kategorier, Inställningar etc.) genom att bara hålla muspekaren över flikraden i toppen och **snurra på mushjulet**!
+Istället för att bara tabellerna eller listorna inuti varje flik gick att skrolla (medan rubriker låg fast), är nu varenda flik ("Start", "Granska", "Kategorier" m.m.) helt och hållet ombyggd för att rulla upp och ner precis som en vanlig webbsida. Detta gör att ArkivPiloten fungerar ännu bättre och känns rymligare, särskilt om man använder datorer med väldigt små skärmar eller skalar upp gränssnittet kraftigt.
 
-Detta gör det ännu smidigare att snabbt kika in i Historiken eller inställningarna utan att ens behöva klicka.
+(Observera: Skrollning MELLAN flikarna genom att snurra på mushjulet över själva flikraden stängdes av igen i denna uppdatering, så att ett klick alltid krävs, för att förhindra att man oavsiktligt byter flik.)
 
 <!-- ARKIVPILOTEN_BUILD_MANIFEST_BEGIN
 {manifest_data}
