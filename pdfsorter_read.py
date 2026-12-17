@@ -2563,6 +2563,182 @@ def guess_category_name(candidates: List[Candidate]) -> str:
 # FRISTÅENDE KÖRNING
 # ==========================================================================
 
+
+import urllib.request
+import urllib.error
+
+def ask_ollama_category(text: str, categories: List[str]) -> str:
+    """Ask local Ollama to categorize the document text."""
+    if not text.strip() or not categories:
+        return ""
+    prompt = (
+        "Du är en arkivassistent. Baserat på texten i detta dokument, "
+        "välj DEN BÄSTA och MEST PASSANDE kategorin från denna lista: "
+        f"{', '.join(categories)}.\n\n"
+        "Svara ENDAST med exakt det kategorinamnet, inga andra ord.\n\n"
+        "Dokument:\n"
+        f"{text[:2000]}"
+    )
+    
+    try:
+        req = urllib.request.Request(
+            "http://127.0.0.1:11434/api/generate",
+            data=json.dumps({
+                "model": "llama3.2:1b",
+                "prompt": prompt,
+                "stream": False,
+                "options": {
+                    "temperature": 0.0,
+                    "num_predict": 20
+                }
+            }).encode('utf-8'),
+            headers={'Content-Type': 'application/json'}
+        )
+        with urllib.request.urlopen(req, timeout=15.0) as response:
+            result = json.loads(response.read().decode('utf-8'))
+            answer = result.get("response", "").strip()
+            
+            # Clean up potential punctuation
+            answer = answer.strip('"\'.').strip()
+            
+            # Check if answer is in categories (case-insensitive)
+            ans_lower = answer.lower()
+            for cat in categories:
+                if cat.lower() == ans_lower:
+                    return cat
+            return ""
+    except Exception:
+        return ""
+
+def ask_ollama_keywords(text: str) -> List[str]:
+    """Ask local Ollama to extract keywords from the document text."""
+    if not text.strip():
+        return []
+    prompt = (
+        "Extrahera max 3 korta, kärnfulla nyckelord som beskriver detta dokument. "
+        "Exempel på bra nyckelord: Faktura, Avtal, Ritning, Rapport.\n"
+        "Svara BARA med de 3 orden separerade med kommatecken.\n\n"
+        "Dokument:\n"
+        f"{text[:2000]}"
+    )
+    
+    try:
+        req = urllib.request.Request(
+            "http://127.0.0.1:11434/api/generate",
+            data=json.dumps({
+                "model": "llama3.2:1b",
+                "prompt": prompt,
+                "stream": False,
+                "options": {
+                    "temperature": 0.0,
+                    "num_predict": 30
+                }
+            }).encode('utf-8'),
+            headers={'Content-Type': 'application/json'}
+        )
+        with urllib.request.urlopen(req, timeout=15.0) as response:
+            result = json.loads(response.read().decode('utf-8'))
+            answer = result.get("response", "").strip()
+            
+            # Parse commas
+            words = [w.strip(' "\'.') for w in answer.split(', ')]
+            return [w for w in words if w and len(w) > 2][:3]
+    except Exception:
+        return []
+
+
+
+def ask_ollama_language(text: str) -> str:
+    """Ask local Ollama to detect the language of the document."""
+    if not text.strip():
+        return ""
+    prompt = (
+        "Vilket språk är detta dokument huvudsakligen skrivet på? "
+        "Svara ENDAST med språkets namn på svenska (t.ex. Svenska, Engelska, Norska, Danska, Tyska). "
+        "Inga andra ord.\n\n"
+        "Dokument:\n"
+        f"{text[:2000]}"
+    )
+    
+    try:
+        import urllib.request
+        import json
+        req = urllib.request.Request(
+            "http://127.0.0.1:11434/api/generate",
+            data=json.dumps({
+                "model": "llama3.2:1b",
+                "prompt": prompt,
+                "stream": False,
+                "options": {
+                    "temperature": 0.0,
+                    "num_predict": 10
+                }
+            }).encode('utf-8'),
+            headers={'Content-Type': 'application/json'}
+        )
+        with urllib.request.urlopen(req, timeout=15.0) as response:
+            result = json.loads(response.read().decode('utf-8'))
+            answer = result.get("response", "").strip()
+            # Clean up
+            answer = answer.strip('"\'.').strip()
+            return answer.capitalize()
+    except Exception:
+        return ""
+
+def ask_ollama_subfolder(text: str, available_subfolders: List[str]) -> str:
+    """Ask local Ollama to pick a suitable subfolder from a list, or suggest one."""
+    if not text.strip():
+        return ""
+    
+    if available_subfolders:
+        prompt = (
+            "Du är en arkivassistent. Välj den BÄSTA undermappen för detta dokument från denna lista: "
+            f"{', '.join(available_subfolders)}.\n\n"
+            "Svara ENDAST med exakt mappnamnet. Om ingen passar bra, gissa ett kort, relevant mappnamn baserat på innehållet (t.ex. ett årtal, ett projektnamn, eller 'Avtal'). "
+            "Inga andra ord.\n\n"
+            "Dokument:\n"
+            f"{text[:2000]}"
+        )
+    else:
+        prompt = (
+            "Du är en arkivassistent. Föreslå ett kort och relevant namn för en undermapp för detta dokument baserat på innehållet. "
+            "Det kan t.ex. vara ett projektnamn, ett kundnamn, eller en typ (t.ex. 'Avtal', 'Personal'). "
+            "Svara ENDAST med mappnamnet, max 2-3 ord. Inga andra förklaringar.\n\n"
+            "Dokument:\n"
+            f"{text[:2000]}"
+        )
+        
+    try:
+        import urllib.request
+        import json
+        req = urllib.request.Request(
+            "http://127.0.0.1:11434/api/generate",
+            data=json.dumps({
+                "model": "llama3.2:1b",
+                "prompt": prompt,
+                "stream": False,
+                "options": {
+                    "temperature": 0.0,
+                    "num_predict": 15
+                }
+            }).encode('utf-8'),
+            headers={'Content-Type': 'application/json'}
+        )
+        with urllib.request.urlopen(req, timeout=15.0) as response:
+            result = json.loads(response.read().decode('utf-8'))
+            answer = result.get("response", "").strip()
+            # Clean up
+            answer = answer.strip('"\'.').strip()
+            
+            # If constrained and they hallucinated something that's close, we might let it slide,
+            # but usually it's better to just return what they said and let the UI handle it.
+            if len(answer) > 50:
+                return ""
+            return answer
+    except Exception:
+        return ""
+
+
 def _describe(path: Path, show_text: bool = False,
               limit: int = 10) -> Dict[str, Any]:
     """Läs en fil och returnera det viktigaste, för utskrift eller JSON."""

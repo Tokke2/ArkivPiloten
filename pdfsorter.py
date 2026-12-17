@@ -621,7 +621,10 @@ def category_explanation(score: Optional[CategoryScore],
     if score.bonus:
         text += " Den lärda modellen stödjer rangordningen."
     elif learned_hint and learned_hint[0] == score.name:
-        text += f" Historiken känner igen {learned_hint[1]} liknande filer."
+        if isinstance(learned_hint[1], int):
+            text += f" Historiken känner igen {learned_hint[1]} liknande filer."
+        else:
+            text += f" Föreslagen av: {learned_hint[1]}."
     return text
 
 
@@ -3920,11 +3923,21 @@ class SortEngine:
                         self.log(f"Lokal AI kunde inte med säkerhet klassificera {path.name}.", "info")
                         
                     # Hämta stödord också
-                    self.log(f"Hämtar stödord via Lokal AI (Ollama) för {path.name}...", "info")
+                    self.log(f"Hämtar extra metadata via Lokal AI (Ollama) för {path.name}...", "info")
                     ai_words = pdfsorter_read.ask_ollama_keywords(ext.combined)
                     if ai_words:
                         ext.metadata["ai_keywords"] = ",".join(ai_words)
                         self.log(f"AI-stödord för {path.name}: {', '.join(ai_words)}", "info")
+                        
+                    ai_lang = getattr(pdfsorter_read, "ask_ollama_language", lambda t: "")(ext.combined)
+                    if ai_lang:
+                        ext.metadata["ai_language"] = ai_lang
+                        self.log(f"AI-språk för {path.name}: {ai_lang}", "info")
+                        
+                    ai_sub = getattr(pdfsorter_read, "ask_ollama_subfolder", lambda t, l: "")(ext.combined, [])
+                    if ai_sub:
+                        ext.metadata["ai_subfolder"] = ai_sub
+                        self.log(f"AI-undermapp för {path.name}: {ai_sub}", "info")
                 except Exception as e:
                     self.log(f"Lokal AI misslyckades för {path.name}: {e}", "warn")
             breaks = getattr(ext, "document_breaks", [])
@@ -6663,14 +6676,16 @@ class ReviewDialog:
             guess = f"Appens gissning: {best.name} ({best.score:g} poäng)"
             hint = getattr(decision, "learned_hint", None)
             if hint:
-                guess += f"   ·   lärd: {hint[0]} ({hint[1]} liknande filer)"
+                suffix = f"{hint[1]} liknande filer" if isinstance(hint[1], int) else str(hint[1])
+                guess += f"   ·   AI/lärd: {hint[0]} ({suffix})"
             if second:
                 guess += f"   ·   tvåa: {second.name} ({second.score:g})"
         else:
             hint = getattr(decision, "learned_hint", None)
             if hint:
-                guess = (f"Ingen kategori matchade - lärd klassificerare "
-                         f"föreslår: {hint[0]} ({hint[1]} liknande filer)")
+                suffix = f"{hint[1]} liknande filer" if isinstance(hint[1], int) else str(hint[1])
+                guess = (f"Ingen manuell kategori matchade - AI/lärd modell "
+                         f"föreslår: {hint[0]} ({suffix})")
             else:
                 guess = "Ingen kategori matchade den här filen"
         wrapped_label(head, text=guess, style="PillWarn.TLabel",
@@ -6716,6 +6731,13 @@ class ReviewDialog:
                               row=5, column=0, columnspan=2, sticky="w",
                               padx=16, pady=(2, 8))
 
+        ai_lang = decision.extraction.metadata.get("ai_language", "")
+        if ai_lang:
+            wrapped_label(head, text=f"Detekterat språk: {ai_lang} (AI)", style="CardMuted.TLabel",
+                          justify="left").grid(
+                              row=5, column=1, sticky="e",
+                              padx=16, pady=(2, 8))
+                              
         next_row = 6
         excerpt_text, excerpt_spans = _build_highlighted_excerpt(
             getattr(ext, "combined", ""), self._highlight_terms)
@@ -8398,6 +8420,12 @@ class ReviewDialog:
         self._sync()
         self.new_entry.delete(0, "end")
         self._suggest_mapped_subfolder()
+        
+        # Föreslå AI-undermapp om den finns och fältet är tomt
+        if not self.var_subfolder.get().strip():
+            ai_sub = self.decision.extraction.metadata.get("ai_subfolder", "")
+            if ai_sub:
+                self.var_subfolder.set(ai_sub)
         # Efter valet ska nästa sökning börja från hela kategorilistan.
         self.combo["values"] = self._all_categories
         self.combo._ta_seed = ""
