@@ -767,7 +767,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "minimize_to_tray": True,    # minimering gömmer också appen i systemfältet
     "tray_minimize_migrated_v1": False,  # intern engångsmigrering av äldre val
     "autowatch_on_start": False, # slå på bevakning av inmappar direkt vid start
-    "archive_watch_enabled": True,  # hitta självmant PDF:er i fel arkivmapp
+    "archive_watch_enabled": False, # hitta självmant PDF:er i fel arkivmapp
     "archive_watch_interval": 30.0, # full kontroll av arkivträdet var 30:e sekund
     "notify": True,              # popup-notis när filer sorterats
     "rescan_after_learn": True,  # skanna om allt när ett nytt stödord lärts in

@@ -10321,7 +10321,7 @@ class App:
             self._h("bevaka", "Bevakningen återupptas efter omstarten "
                     "(den var på när appen uppdaterades)")
             self.root.after(400, lambda: self._start_watch(quiet=True))
-        if self.settings.get("archive_watch_enabled", True):
+        if self.settings.get("archive_watch_enabled", False):
             self.root.after(650, self._sync_archive_watch)
 
         # På Windows säkerställs bara att veckouppgiften finns. Ingen kontroll
@@ -11611,7 +11611,7 @@ class App:
             value=self.settings.get("minimize_to_tray", True))
         self.var_autowatch = tk.BooleanVar(value=self.settings.get("autowatch_on_start", False))
         self.var_archive_watch = tk.BooleanVar(
-            value=self.settings.get("archive_watch_enabled", True))
+            value=self.settings.get("archive_watch_enabled", False))
         self.var_notify = tk.BooleanVar(value=self.settings.get("notify", True))
 
         cb_auto = ttk.Checkbutton(sysbox, text="Starta automatiskt med datorn",
@@ -14002,7 +14002,7 @@ class App:
 
     def _sync_archive_watch(self) -> None:
         """Starta den separata arkivkontrollen när Arkiv-bevakning är på."""
-        if not getattr(self, "settings", {}).get("archive_watch_enabled", True):
+        if not getattr(self, "settings", {}).get("archive_watch_enabled", False):
             self._stop_archive_watch()
             return
         output = str(getattr(self, "settings", {}).get("output_dir", "") or "").strip()
@@ -14124,18 +14124,16 @@ class App:
 
             if expected is not None and not error:
                 try:
-                    if expected.resolve() == src_path.resolve():
+                    if os.path.normcase(os.path.abspath(str(expected))) == os.path.normcase(os.path.abspath(str(src_path))):
                         return
                 except OSError:
                     pass
-            if not category_changed and not (has_mapping and mapped_sub
-                                             or has_template and template_sub
-                                             or has_learned_types and _learned_sub):
-                # No matching folder word just means we cannot infer its type.
-                # Multiple mapped destinations are a real conflict, so queue them.
-                unresolved_template = has_template and not template_sub
-                unresolved_learned = has_learned_types and not _learned_sub
-                if len(mapped_targets) < 2 and not unresolved_template and not unresolved_learned:
+            if not category_changed:
+                if len(mapped_targets) >= 2:
+                    pass  # Explicit conflict between multiple mapped words
+                elif expected is None:
+                    # We do not have a definitive destination to compare against.
+                    # We cannot prove the current subfolder is wrong.
                     return
             if decision.status == "auto" and self.settings.get("action", "move") == "move" \
                     and not self.settings.get("dry_run", False) and not error:
