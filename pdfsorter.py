@@ -10315,6 +10315,34 @@ class App:
 
         self.nb = ttk.Notebook(self.root)
         self.nb.pack(fill="both", expand=True, padx=T.PAD, pady=(T.GAP, 0))
+        
+        # Låt användaren byta flik genom att snurra på mushjulet över flikraden
+        def _scroll_tabs(event):
+            try:
+                # Kontrollera att pekaren faktiskt är över själva flikraden i toppen
+                elem = self.nb.identify(event.x, event.y)
+                if not elem or "tab" not in elem.lower():
+                    return ""
+                
+                delta = getattr(event, "delta", 0)
+                if delta > 0 or getattr(event, "num", 0) == 4:
+                    steps = -1
+                elif delta < 0 or getattr(event, "num", 0) == 5:
+                    steps = 1
+                else:
+                    return ""
+                    
+                current = self.nb.index("current")
+                total = self.nb.index("end")
+                nxt = (current + steps) % total
+                self.nb.select(nxt)
+                return "break"
+            except Exception:
+                return ""
+                
+        self.nb.bind("<MouseWheel>", _scroll_tabs, add="+")
+        self.nb.bind("<Button-4>", _scroll_tabs, add="+")
+        self.nb.bind("<Button-5>", _scroll_tabs, add="+")
         #: (canvas, namn) för varje rullbar flik - mushjulet letar här.
         self._scroll_canvases: List[Any] = []
         self._dpi_check_job = None

@@ -5,11 +5,11 @@ import os
 with open("dist/BUILD-MANIFEST.json", "r") as f:
     manifest_data = f.read()
 
-notes = f"""Säkerhetsfunktion: Endast administratör kan skanna arkivmappen 🔒
+notes = f"""Ny funktion: Skrolla bland flikarna! 🐭
 
-Som en konsekvens av buggfixen för att förhindra oändliga loopar vägrade ArkivPiloten att någonsin skanna filer som låg inuti utmappen (Arkivet). Detta ställde till det för dem som faktiskt ville rensa eller skanna om filer där inne på egen begäran.
+Du kan nu enkelt och blixtsnabbt byta mellan de olika flikarna i ArkivPiloten (Start, Granska, Kategorier, Inställningar etc.) genom att bara hålla muspekaren över flikraden i toppen och **snurra på mushjulet**!
 
-Därför har det nu lagts till en dedikerad inställning under fliken **Avancerat (Rådata)** -> **System**. Genom att kryssa i _"Tillåt omskanning av Arkivmappen (Endast Administratör)"_ så låser appen tillfälligt upp utmappen så att filerna inuti återigen kan behandlas av motorn. Utan denna ruta ibockad är arkivmappen annars totalt fredad från all automatisk hantering.
+Detta gör det ännu smidigare att snabbt kika in i Historiken eller inställningarna utan att ens behöva klicka.
 
 <!-- ARKIVPILOTEN_BUILD_MANIFEST_BEGIN
 {manifest_data}
