@@ -13354,10 +13354,10 @@ class App:
         btn_start.configure(command=start_restructure)
 
     def all_input_files(self) -> List[Path]:
-        \"\"\"Alla PDF-filer i samtliga bevakade mappar, utan dubbletter.
+        """Alla PDF-filer i samtliga bevakade mappar, utan dubbletter.
 
         Undantagsmappar hoppas över även inuti inmapparna.
-        \"\"\"
+        """
         seen, files = set(), []
         exc = list(self.settings.get("exclude_dirs", []))
         out_dir = self.settings.get("output_dir")

@@ -5,9 +5,11 @@ import os
 with open("dist/BUILD-MANIFEST.json", "r") as f:
     manifest_data = f.read()
 
-notes = f"""Buggfix: Inläsning av osorterade filer skannar inte felaktigt utmappen
+notes = f"""Buggfix: Appen kraschar inte längre vid uppstart på grund av syntaxfel
 
-Om administratören har pekat inmappen mot en rotkatalog, kommer nu metoden `all_input_files` (som t.ex. används vid Starta skanning manuellt och vid app-start) att garanterat respektera att Arkivmappen (`output_dir`) ligger i undantagslistan. Utmappen läggs nu dynamiskt till som exkludering oavsett inställning, för att 100% säkert förhindra loopar där sorterade dokument återigen sugs in i systemet.
+När logiken för att förhindra skanning av arkivmappen skrevs om i version 1.4.28 smög det sig tyvärr in ett s.k. Escape-tecken (`\\`) i källkoden som fick Python att inte kunna läsa koden och avbryta uppstarten med en `SyntaxError: unexpected character after line continuation character`.
+
+Felet är nu tillrättat och appen fungerar som förväntat igen. Nu är utmappen helt immun mot att skannas även när man skannar inmappen manuellt eller automatiskt.
 
 <!-- ARKIVPILOTEN_BUILD_MANIFEST_BEGIN
 {manifest_data}
