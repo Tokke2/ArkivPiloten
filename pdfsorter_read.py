@@ -65,7 +65,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 #: Programmets version. Höjs vid varje leverans.
-VERSION = "1.4.27"
+VERSION = "1.4.34"
 EXTRACTION_CACHE_SCHEMA = 4
 
 __all__ = [

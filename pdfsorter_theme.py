@@ -24,7 +24,7 @@ import sys
 from typing import Any, Dict, Tuple
 
 #: Programmets version. Höjs vid varje leverans.
-VERSION = "1.4.27"
+VERSION = "1.4.34"
 
 
 #: Färgpalett. Ljus, sval grundton med en tydlig blå accent. Alla färger
