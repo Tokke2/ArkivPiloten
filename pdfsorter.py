@@ -13354,12 +13354,15 @@ class App:
         btn_start.configure(command=start_restructure)
 
     def all_input_files(self) -> List[Path]:
-        """Alla PDF-filer i samtliga bevakade mappar, utan dubbletter.
+        \"\"\"Alla PDF-filer i samtliga bevakade mappar, utan dubbletter.
 
         Undantagsmappar hoppas över även inuti inmapparna.
-        """
+        \"\"\"
         seen, files = set(), []
-        exc = self.settings.get("exclude_dirs", [])
+        exc = list(self.settings.get("exclude_dirs", []))
+        out_dir = self.settings.get("output_dir")
+        if out_dir:
+            exc.append(out_dir)
         for d in self.input_dirs():
             for f in list_pdfs(Path(d), self.settings.get("recursive", False), exc):
                 key = os.path.normcase(os.path.abspath(str(f)))

@@ -5,12 +5,9 @@ import os
 with open("dist/BUILD-MANIFEST.json", "r") as f:
     manifest_data = f.read()
 
-notes = f"""Ny funktion: Dra-och-släpp (Drag & Drop) 📂
+notes = f"""Buggfix: Inläsning av osorterade filer skannar inte felaktigt utmappen
 
-För att minska antalet klick när du laddar ner fakturor från mailen eller webben har vi nu adderat systemstöd för "Drag & Drop".
-Du kan nu markera en eller flera PDF-filer varsomhelst på datorn (Skrivbordet, i mejlklienten, i en nedladdningsmapp) och dra dem direkt in i ArkivPilotens fönster.
-
-Appen kopierar då automatiskt filerna till din inställda "Inmapp" och påbörjar sorteringen och scanningen omedelbart, utan att du behöver navigera runt i Windows Utforskaren.
+Om administratören har pekat inmappen mot en rotkatalog, kommer nu metoden `all_input_files` (som t.ex. används vid Starta skanning manuellt och vid app-start) att garanterat respektera att Arkivmappen (`output_dir`) ligger i undantagslistan. Utmappen läggs nu dynamiskt till som exkludering oavsett inställning, för att 100% säkert förhindra loopar där sorterade dokument återigen sugs in i systemet.
 
 <!-- ARKIVPILOTEN_BUILD_MANIFEST_BEGIN
 {manifest_data}
