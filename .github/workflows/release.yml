@@ -1,9 +1,11 @@
-
 name: Release
 on:
   push:
     tags:
       - 'v*'
+permissions:
+  contents: write
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -21,6 +23,6 @@ jobs:
         with:
           files: |
             dist/*
-          body: Luftigare design, avancerad fel-loggning och stabilare autostart/omstarter.
+          body: Uppdatering för ArkivPiloten 1.4.17.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
