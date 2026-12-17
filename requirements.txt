@@ -12,3 +12,4 @@ pdfminer.six
 Pillow
 pystray
 pytesseract
+tkinterdnd2

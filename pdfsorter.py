@@ -102,7 +102,7 @@ except Exception:                     # pragma: no cover - trasig installation
 # ========================================================================
 
 APP_NAME = "ArkivPiloten"
-APP_VERSION = "1.4.26"
+APP_VERSION = "1.4.27"
 COPYRIGHT_NOTICE = "© 2026 Rickard Längkvist"
 
 #: Höjs bara om formatet på JSON-filerna ändras på ett icke bakåtkompatibelt
@@ -10245,7 +10245,13 @@ class App:
         self._tray_boot_attempts = 0
         self._icon_ref = None                    # håll kvar PhotoImage
 
-        self.root = tk.Tk()
+        try:
+            from tkinterdnd2 import TkinterDnD, DND_FILES
+            self.root = TkinterDnD.Tk()
+            self._has_dnd = True
+        except ImportError:
+            self.root = tk.Tk()
+            self._has_dnd = False
         # Keep the top-level withdrawn while the interface and tray icon are
         # initialized. This prevents even a brief maximized-window flash on
         # normal launch and after a background update restart.

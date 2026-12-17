@@ -5,13 +5,12 @@ import os
 with open("dist/BUILD-MANIFEST.json", "r") as f:
     manifest_data = f.read()
 
-notes = f"""Ny funktion: PDF-Saxen ✂️
+notes = f"""Ny funktion: Dra-och-släpp (Drag & Drop) 📂
 
-Du behöver aldrig mer använda externa program för att dela upp en dokumentskanning. 
+För att minska antalet klick när du laddar ner fakturor från mailen eller webben har vi nu adderat systemstöd för "Drag & Drop".
+Du kan nu markera en eller flera PDF-filer varsomhelst på datorn (Skrivbordet, i mejlklienten, i en nedladdningsmapp) och dra dem direkt in i ArkivPilotens fönster.
 
-ArkivPiloten har redan varnat om den anar att en PDF i granskningskön rymmer flera fakturor. Nu kan du markera en fil i granskningskön, högerklicka och välja **"Dela upp filen (PDF-Saxen)..."**. En dialogruta öppnas där du enkelt kan kryssa för exakt efter vilka sidor dokumentet ska klippas av.
-
-Appen känner automatiskt av filens innehåll och **förbockar de klipp-punkter** där den via sin layout- och sidfotsanalys listat ut att ett nytt dokument påbörjas (den s.k. dokument-brytaren). Efter klick på "Klipp isär" ersätts PDF:en direkt av de nya, separata filerna och sorteringen körs om! 
+Appen kopierar då automatiskt filerna till din inställda "Inmapp" och påbörjar sorteringen och scanningen omedelbart, utan att du behöver navigera runt i Windows Utforskaren.
 
 <!-- ARKIVPILOTEN_BUILD_MANIFEST_BEGIN
 {manifest_data}
