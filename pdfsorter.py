@@ -13361,7 +13361,8 @@ class App:
         seen, files = set(), []
         exc = list(self.settings.get("exclude_dirs", []))
         out_dir = self.settings.get("output_dir")
-        if out_dir:
+        allow_archive = self.settings.get("allow_archive_scan", False)
+        if out_dir and not allow_archive:
             exc.append(out_dir)
         for d in self.input_dirs():
             for f in list_pdfs(Path(d), self.settings.get("recursive", False), exc):
@@ -17147,7 +17148,8 @@ class App:
             add(d.path)
         exc = list(self.settings.get("exclude_dirs", []))
         out_dir = self.settings.get("output_dir")
-        if out_dir:
+        allow_archive = self.settings.get("allow_archive_scan", False)
+        if out_dir and not allow_archive:
             exc.append(out_dir)
         for folder in self.input_dirs():
             for f in list_pdfs(Path(folder),
@@ -17697,6 +17699,29 @@ class App:
         ttk.Button(db_btns, text="Återställ inlärning", command=self._reset_learned).pack(side="left", padx=6)
         ttk.Button(db_btns, text="Hantera per kategori…", command=self._manage_learned).pack(side="left", padx=6)
 
+        admin_top = ttk.Frame(f)
+        admin_top.grid(row=6, column=0, columnspan=2, sticky="ew", padx=T.PAD, pady=(20, 4))
+        ttk.Label(admin_top, text="System", style="Head.TLabel").pack(side="left")
+        ttk.Label(admin_top, text="   Administrativa inställningar", style="Muted.TLabel").pack(side="left")
+        
+        admin_box = ttk.Frame(f, style="CardInner.TFrame")
+        admin_box.grid(row=7, column=0, columnspan=2, sticky="ew", padx=T.PAD, pady=(0, 20))
+        
+        admin_controls = ttk.Frame(admin_box)
+        admin_controls.pack(fill="x", padx=16, pady=16)
+        
+        self.var_allow_archive_scan = self.tk.BooleanVar(value=self.settings.get("allow_archive_scan", False))
+        self.var_allow_archive_scan.trace_add("write", lambda *_: self._save_allow_archive_scan())
+        
+        cb_archive = ttk.Checkbutton(
+            admin_controls, 
+            text="Tillåt omskanning av Arkivmappen (Endast Administratör)", 
+            style="Card.TCheckbutton", 
+            variable=self.var_allow_archive_scan
+        )
+        cb_archive.grid(row=0, column=0, sticky="w", pady=(0, 4))
+        ttk.Label(admin_controls, text="Möjliggör felsökning och retroaktiv omorganisering inuti utmappen utan säkerhetsspärr.", style="CardMuted.TLabel").grid(row=1, column=0, sticky="w")
+        
         ai_top = ttk.Frame(f)
         ai_top.grid(row=8, column=0, columnspan=2, sticky="ew", padx=T.PAD, pady=(20, 4))
         ttk.Label(ai_top, text="Lokal AI (Ollama) - Experimentell", style="Head.TLabel").pack(side="left")
@@ -17721,6 +17746,10 @@ class App:
 
 
 
+
+    def _save_allow_archive_scan(self) -> None:
+        self.settings["allow_archive_scan"] = self.var_allow_archive_scan.get()
+        save_settings(self.settings)
 
     def _save_ai_enabled(self) -> None:
         self.settings["ai_enabled"] = self.var_ai_enabled.get()

@@ -5,11 +5,11 @@ import os
 with open("dist/BUILD-MANIFEST.json", "r") as f:
     manifest_data = f.read()
 
-notes = f"""Buggfix: Appen kraschar inte längre vid uppstart på grund av syntaxfel
+notes = f"""Säkerhetsfunktion: Endast administratör kan skanna arkivmappen 🔒
 
-När logiken för att förhindra skanning av arkivmappen skrevs om i version 1.4.28 smög det sig tyvärr in ett s.k. Escape-tecken (`\\`) i källkoden som fick Python att inte kunna läsa koden och avbryta uppstarten med en `SyntaxError: unexpected character after line continuation character`.
+Som en konsekvens av buggfixen för att förhindra oändliga loopar vägrade ArkivPiloten att någonsin skanna filer som låg inuti utmappen (Arkivet). Detta ställde till det för dem som faktiskt ville rensa eller skanna om filer där inne på egen begäran.
 
-Felet är nu tillrättat och appen fungerar som förväntat igen. Nu är utmappen helt immun mot att skannas även när man skannar inmappen manuellt eller automatiskt.
+Därför har det nu lagts till en dedikerad inställning under fliken **Avancerat (Rådata)** -> **System**. Genom att kryssa i _"Tillåt omskanning av Arkivmappen (Endast Administratör)"_ så låser appen tillfälligt upp utmappen så att filerna inuti återigen kan behandlas av motorn. Utan denna ruta ibockad är arkivmappen annars totalt fredad från all automatisk hantering.
 
 <!-- ARKIVPILOTEN_BUILD_MANIFEST_BEGIN
 {manifest_data}
