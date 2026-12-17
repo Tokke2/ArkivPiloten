@@ -5,11 +5,13 @@ import os
 with open("dist/BUILD-MANIFEST.json", "r") as f:
     manifest_data = f.read()
 
-notes = f"""Buggfix: Automatiska uppdateringsskriptet hämtas nu korrekt
+notes = f"""Ny funktion: PDF-Saxen ✂️
 
-Ett fel i GitHub Actions-flödet gjorde att filen `install_latest.py` (som används av `.bat`-filen för att sköta själva nedladdningen av uppdateringar) inte bifogades till den senaste releasen. Detta resulterade i att scriptet misslyckades med att ladda ner nästa uppdatering och istället returnerade felet: *"Kunde inte hämta skriptet. Kontrollera internetanslutningen och att github.com går att nå"*.
+Du behöver aldrig mer använda externa program för att dela upp en dokumentskanning. 
 
-Filen är nu explicit tillagd i uppladdningssteget i `.github/workflows/release.yml`.
+ArkivPiloten har redan varnat om den anar att en PDF i granskningskön rymmer flera fakturor. Nu kan du markera en fil i granskningskön, högerklicka och välja **"Dela upp filen (PDF-Saxen)..."**. En dialogruta öppnas där du enkelt kan kryssa för exakt efter vilka sidor dokumentet ska klippas av.
+
+Appen känner automatiskt av filens innehåll och **förbockar de klipp-punkter** där den via sin layout- och sidfotsanalys listat ut att ett nytt dokument påbörjas (den s.k. dokument-brytaren). Efter klick på "Klipp isär" ersätts PDF:en direkt av de nya, separata filerna och sorteringen körs om! 
 
 <!-- ARKIVPILOTEN_BUILD_MANIFEST_BEGIN
 {manifest_data}

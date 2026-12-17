@@ -102,7 +102,7 @@ except Exception:                     # pragma: no cover - trasig installation
 # ========================================================================
 
 APP_NAME = "ArkivPiloten"
-APP_VERSION = "1.4.25"
+APP_VERSION = "1.4.26"
 COPYRIGHT_NOTICE = "© 2026 Rickard Längkvist"
 
 #: Höjs bara om formatet på JSON-filerna ändras på ett icke bakåtkompatibelt
@@ -16701,6 +16701,154 @@ class App:
         self._log(f"Skannar om {len(files)} filer…", "info")
         threading.Thread(target=self._rescan_worker, args=(files, ""),
                          daemon=True, name="pdfsorter-rescan").start()
+
+    def _queue_move_to_unsorted(self) -> None:
+        sel = self.q_tree.selection()
+        if not sel: return
+        import shutil
+        import os
+        from pdfsorter_system import safe_folder_name
+        dest_dir = Path(self.settings.get("output_dir", "")) / "_Osorterat"
+        try:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            for item in sel:
+                idx = max(0, self.q_tree.index(item))
+                if idx < len(self.queue):
+                    src = self.queue[idx].path
+                    dest = dest_dir / src.name
+                    shutil.move(str(src), str(dest))
+            self._log(f"Flyttade {len(sel)} fil(er) till _Osorterat.", "info")
+            self._manual_rescan() # refresh queue
+        except Exception as e:
+            self.messagebox.showerror(APP_NAME, f"Kunde inte flytta filer: {e}", parent=self.root)
+
+    def _queue_ignore(self) -> None:
+        pass # To be implemented or handled by queue logic if it exists
+
+    def _queue_split(self) -> None:
+        sel = self.q_tree.selection()
+        if not sel: return
+        idx = max(0, self.q_tree.index(sel[0]))
+        if idx >= len(self.queue): return
+        
+        target_file = self.queue[idx].path
+        try:
+            import pypdf
+            reader = pypdf.PdfReader(target_file)
+            num_pages = len(reader.pages)
+        except Exception as e:
+            self.messagebox.showerror(APP_NAME, f"Kunde inte läsa PDF för att klippa: {e}", parent=self.root)
+            return
+            
+        if num_pages < 2:
+            self.messagebox.showinfo(APP_NAME, "Filen har bara en sida. Det går inte att dela upp den.", parent=self.root)
+            return
+            
+        win = self.tk.Toplevel(self.root)
+        win.title(f"PDF-Saxen: Klipp isär {target_file.name}")
+        win.transient(self.root)
+        win.grab_set()
+        
+        self.ttk.Label(win, text=f"Detta dokument har {num_pages} sidor.", style="CardHead.TLabel").pack(padx=20, pady=(20,10))
+        self.ttk.Label(win, text="Efter vilka sidor vill du klippa filen?", style="Card.TLabel").pack(padx=20)
+        
+        cuts = []
+        chk_frame = self.ttk.Frame(win, style="CardInner.TFrame")
+        chk_frame.pack(padx=20, pady=10, fill="x")
+        
+        vars_dict = {}
+        # Suggest breaks based on the extraction heuristics if available
+        ext_breaks = getattr(self.queue[idx].extraction, "document_breaks", []) if self.queue[idx].extraction else []
+        
+        for p in range(1, num_pages):
+            v = self.tk.BooleanVar(value=(p in ext_breaks))
+            vars_dict[p] = v
+            self.ttk.Checkbutton(chk_frame, text=f"Klipp efter Sida {p} (skapande av ny fil startar på Sida {p+1})", variable=v).pack(anchor="w", padx=10, pady=2)
+            
+        def _do_split():
+            chosen_cuts = [p for p, v in vars_dict.items() if v.get()]
+            if not chosen_cuts:
+                self.messagebox.showinfo(APP_NAME, "Du valde inga klippunkter. Filen förblir intakt.", parent=win)
+                win.destroy()
+                return
+                
+            try:
+                # Add 0 at start and num_pages at end to create ranges
+                ranges = [0] + chosen_cuts + [num_pages]
+                created = 0
+                for i in range(len(ranges)-1):
+                    start_page = ranges[i]
+                    end_page = ranges[i+1]
+                    writer = pypdf.PdfWriter()
+                    for p_idx in range(start_page, end_page):
+                        writer.add_page(reader.pages[p_idx])
+                    out_path = target_file.with_name(f"{target_file.stem}_del{i+1}.pdf")
+                    writer.write(out_path)
+                    created += 1
+                    
+                import os
+                os.remove(target_file)
+                self._log(f"PDF-Saxen: Klippte isär {target_file.name} till {created} separata filer.", "ok")
+                win.destroy()
+                self._manual_rescan() # refresh queue
+            except Exception as e:
+                self.messagebox.showerror(APP_NAME, f"Klippningen misslyckades: {e}", parent=win)
+                
+        btn_frame = self.ttk.Frame(win)
+        btn_frame.pack(padx=20, pady=20, fill="x")
+        self.ttk.Button(btn_frame, text="Klipp isär nu", style="Accent.TButton", command=_do_split).pack(side="left")
+        self.ttk.Button(btn_frame, text="Avbryt", command=win.destroy).pack(side="right")
+
+    def _queue_merge(self) -> None:
+        sel = self.q_tree.selection()
+        if len(sel) < 2:
+            self.messagebox.showinfo(APP_NAME, "Markera minst två filer att slå ihop.", parent=self.root)
+            return
+            
+        import pypdf
+        import os
+        from pathlib import Path
+        
+        merger = pypdf.PdfWriter()
+        paths = []
+        for item in sel:
+            idx = max(0, self.q_tree.index(item))
+            if idx < len(self.queue):
+                paths.append(self.queue[idx].path)
+                
+        try:
+            for p in paths:
+                merger.append(p)
+                
+            # Use the first filename as base, add _merge suffix
+            out_path = paths[0].with_name(paths[0].stem + "_merge.pdf")
+            merger.write(out_path)
+            merger.close()
+            
+            # Delete originals
+            for p in paths:
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+            self._log(f"Slog ihop {len(paths)} filer till {out_path.name}.", "ok")
+            self._manual_rescan() # refresh queue
+        except Exception as e:
+            self.messagebox.showerror(APP_NAME, f"Kunde inte slå ihop filerna: {e}", parent=self.root)
+
+    def _queue_open(self) -> None:
+        sel = self.q_tree.selection()
+        if not sel: return
+        idx = max(0, self.q_tree.index(sel[0]))
+        if idx < len(self.queue):
+            open_externally(self.queue[idx].path)
+
+    def _queue_show_in_folder(self) -> None:
+        sel = self.q_tree.selection()
+        if not sel: return
+        idx = max(0, self.q_tree.index(sel[0]))
+        if idx < len(self.queue):
+            open_externally(self.queue[idx].path.parent)
 
     def _clear_queue(self) -> None:
         if self.queue and self.messagebox.askyesno(
