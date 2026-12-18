@@ -20,7 +20,7 @@ jobs:
           python tools/build_release.py
           python update_release_notes.py
       - name: Create Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/*
